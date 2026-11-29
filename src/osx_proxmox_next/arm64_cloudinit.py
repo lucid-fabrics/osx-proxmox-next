@@ -77,8 +77,10 @@ for _ in $(seq 1 180); do ip route get 1.1.1.1 >/dev/null 2>&1 && break; sleep 2
 for _ in $(seq 1 180); do [ -s {disk} ] && break; sleep 2; done
 [ -s {disk} ] || {{ say "no disk at {disk}"; exit 1; }}
 # a restart may find the guest QEMU, the nbd server and the memory holder a killed attempt left behind; clear them
-# so the ports are free and the qcow2 overlay is not locked
+# so the ports are free and the qcow2 overlay is not locked. The QMP socket file of a killed QEMU lingers: remove it,
+# or the bridge below connects to the dead socket before boot.sh has started the new QEMU.
 runuser -l {user} -c 'pkill -x qemu-system-aar || true; pkill -x qemu-nbd || true; pkill -f "memfdhold[.]py" || true' 2>/dev/null || true
+rm -f {qmp}
 say "booting the guest desktop"
 runuser -l {user} -c {console_cmd} &
 boot=$!

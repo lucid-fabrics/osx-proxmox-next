@@ -4,8 +4,10 @@
 # usage: run.sh --disk FILE --aux FILE --ecid N --kdk DIR --template FILE [--user U] [--password-file F]
 #                [--secs N] [--work DIR] [--desktop-only] [--vnc PORT] [--ssh-state DIR]
 # The LocalPolicy is built from the disk and aux; a single-user offline pass installs the sshd job, creates the
-# account and sets autologin; one normal boot then sets the password, waits for Dock/Finder and takes a screendump.
+# account with its password hash and sets autologin; one normal boot then logs in (autologin, or the password typed at
+# the login window), waits for Dock/Finder and takes a screendump.
 # QEMU is left running on success, with VNC on loopback and the tunnel line printed.
+# --offline-only stops after the offline pass (it writes the account, its password hash and autologin)
 # --desktop-only skips the offline pass and boots the desktop it already prepared (the osx-console unit runs this on
 # every VM start), keeps VNC on loopback without a password and waits for the guest to exit.
 set -Eeuo pipefail
@@ -14,7 +16,7 @@ SNAP_HOME=${SNAPINTOSH_HOME:-$HOME/.local/share/snapintosh}
 PREFIX=${SNAPINTOSH_PREFIX:-$SNAP_HOME/prefix}
 LIB=${SNAPINTOSH_LIB:-$HOME/.local/share/snapintosh/lib}
 DISK=""; AUX=""; ECID=""; KDK=""; TEMPLATE=""; GUEST_USER=snap; PASSWORD_FILE=""; SECS=1500; WORK=$SNAP_HOME/firstboot
-DESKTOP_ONLY=0; VNC_PORT=${VNC_PORT:-5900}; SSH_STATE=""
+DESKTOP_ONLY=0; OFFLINE_ONLY=0; VNC_PORT=${VNC_PORT:-5900}; SSH_STATE=""
 while [ $# -gt 0 ]; do
   case $1 in
     --disk) DISK=$2; shift ;;
@@ -27,6 +29,7 @@ while [ $# -gt 0 ]; do
     --secs) SECS=$2; shift ;;
     --work) WORK=$2; shift ;;
     --desktop-only) DESKTOP_ONLY=1 ;;
+    --offline-only) OFFLINE_ONLY=1 ;;
     --vnc) VNC_PORT=$2; shift ;;
     --ssh-state) SSH_STATE=$2; shift ;;
     *) echo "firstboot: unknown argument $1" >&2; exit 2 ;;
@@ -38,6 +41,12 @@ done
 PW=${SNAPINTOSH_GUEST_PASSWORD:-snaplab}
 if [ -n "$PASSWORD_FILE" ]; then IFS= read -r PW < "$PASSWORD_FILE" || { echo "cannot read $PASSWORD_FILE" >&2; exit 2; }; fi
 [ -n "$PW" ] || { echo "firstboot: the guest password is empty" >&2; exit 2; }
+# The account's password is written offline, in the single-user pass, as the SALTED-SHA512-PBKDF2 hash dscl would write.
+# The earlier flow set it over ssh on the first boot, which the lab's guest sshd does not always serve.
+HASH=$(PW="$PW" python3 -I -c 'import base64, hashlib, os; pw=os.environ["PW"].encode(); salt=os.urandom(32); print(base64.b64encode(salt).decode()); print(base64.b64encode(hashlib.pbkdf2_hmac("sha512", pw, salt, 40000, 128)).decode())') \
+  || { echo "firstboot: could not compute the password hash" >&2; exit 2; }
+SALT_B64=$(printf '%s\n' "$HASH" | sed -n 1p)
+ENTROPY_B64=$(printf '%s\n' "$HASH" | sed -n 2p)
 [[ $VNC_PORT =~ ^[0-9]+$ ]] && [ "$VNC_PORT" -ge 5900 ] && [ "$VNC_PORT" -le 5999 ] \
   || { echo "firstboot: --vnc takes a port from 5900 to 5999" >&2; exit 2; }
 QEMU=${FIRSTBOOT_QEMU:-$PREFIX/bin/qemu-system-aarch64}
@@ -119,7 +128,7 @@ done
 [ -S "$WORK/single/serial.sock" ] || fail "no serial socket after 300s"
 python3 -I "$HELPER/persist-sshd.py" "$WORK/single/serial.sock" "$WORK/ssh-state" \
   || fail "persist-sshd.py failed"
-python3 -I - "$HERE/user-plist.sh" "$WORK/single/serial.sock" "$GUEST_USER" "$HELPER" "$WORK/single/offline.log" <<'PY' \
+python3 -I - "$HERE/user-plist.sh" "$WORK/single/serial.sock" "$GUEST_USER" "$HELPER" "$WORK/single/offline.log" "$SALT_B64" "$ENTROPY_B64" <<'PY' \
   || fail "user-plist.sh failed"
 import importlib.util, os, shlex, sys
 from pathlib import Path
@@ -127,7 +136,9 @@ spec = importlib.util.spec_from_file_location("ps", os.path.join(sys.argv[4], "p
 ps = importlib.util.module_from_spec(spec); spec.loader.exec_module(ps)
 sock = Path(sys.argv[2]); stage = ps.discover_stage(sock)
 ps.upload(sock, stage, "user-plist.sh", open(sys.argv[1], "rb").read(), 0o700)
-out = ps.run_serial(sock, "FIRSTBOOT_USER=%s %s" % (shlex.quote(sys.argv[3]), shlex.quote(stage + "/user-plist.sh")), timeout=300)
+cmd = "FIRSTBOOT_USER=%s FIRSTBOOT_SALT=%s FIRSTBOOT_ENTROPY=%s %s" % (
+    shlex.quote(sys.argv[3]), shlex.quote(sys.argv[6]), shlex.quote(sys.argv[7]), shlex.quote(stage + "/user-plist.sh"))
+out = ps.run_serial(sock, cmd, timeout=300)
 print(out)
 open(sys.argv[5], "a").write(out)
 if "user pass done" not in out: raise SystemExit(1)
@@ -148,6 +159,10 @@ PY
 fi
 wait "$qemu_pid" 2>/dev/null || true
 say "offline pass done"
+if [ "$OFFLINE_ONLY" = 1 ]; then
+  say "stopping after the offline pass"
+  exit 0
+fi
 else
   # the offline pass already made the ssh key and the account; reuse its ssh state so the desktop boot can drive the guest
   [ -n "$SSH_STATE" ] || SSH_STATE=$SNAP_HOME/firstboot/ssh-state
@@ -167,36 +182,47 @@ MODE=desktop ECID="$ECID" DISK="$DISK" AUX="$WORK/desktop/aux" QEMU="$QEMU" AMBR
 qemu_pid=$(cat "$WORK/desktop/qemu.pid")
 deadline=$(( $(date +%s) + SECS ))
 up=0
-while [ "$(date +%s)" -lt "$deadline" ]; do
+ssh_bound=$(( $(date +%s) + (DESKTOP_ONLY == 0 ? SECS : 120) ))
+while [ "$(date +%s)" -lt "$ssh_bound" ]; do
   kill -0 "$qemu_pid" 2>/dev/null || fail "desktop QEMU exited (see $WORK/desktop/qemu.out)"
   if ssh_root 'echo up' 2>/dev/null | grep -q up; then up=1; break; fi
   sleep 3
 done
-[ "$up" = 1 ] || fail "no guest ssh within ${SECS}s (see $WORK/desktop/qemu.out)"
-say "ssh up"
-passcmd=$(python3 -I -c 'import shlex,sys; print("dscl . -passwd /Users/%s %s" % (shlex.quote(sys.argv[1]), shlex.quote(sys.argv[2])))' "$GUEST_USER" "$PW")
-ssh_root "$passcmd" || say "warning: could not set the guest password"
-# shellcheck disable=SC2016  # expands in the guest shell, not here
-console=$(ssh_root 'who | grep console | awk "{print \$1}"' 2>/dev/null || true)
-if [ "$console" != "$GUEST_USER" ]; then
-  say "typing the login password at the login window"
-  for _ in 1 2 3; do
-    # shellcheck disable=SC2016  # expands in the guest shell, not here
-    [ "$(ssh_root 'who | grep console | awk "{print \$1}"' 2>/dev/null || true)" = "$GUEST_USER" ] && break
-    # the login window can be late: typing into nothing leaves the session at login
-    ssh_root 'pgrep -x loginwindow >/dev/null' 2>/dev/null || sleep 2
-    python3 -I "$HERE/qmp-login.py" "$WORK/desktop/qmp.sock" "$PW" || say "warning: QMP login keys failed"
-    sleep 5
-  done
-fi
 desk=0
-while [ "$(date +%s)" -lt "$deadline" ]; do
+if [ "$up" = 1 ]; then
+  say "ssh up"
+  passcmd=$(python3 -I -c 'import shlex,sys; print("dscl . -passwd /Users/%s %s" % (shlex.quote(sys.argv[1]), shlex.quote(sys.argv[2])))' "$GUEST_USER" "$PW")
+  ssh_root "$passcmd" || say "warning: could not set the guest password"
   # shellcheck disable=SC2016  # expands in the guest shell, not here
-  status=$(ssh_root 'echo C=$(who | grep console | awk "{print \$1}"); echo W=$(pgrep -x WindowServer); echo D=$(pgrep -x Dock); echo F=$(pgrep -x Finder)' 2>/dev/null || true)
-  echo "$status" >> "$WORK/desktop/desktop.log"
-  if echo "$status" | grep -qx "C=$GUEST_USER" && echo "$status" | grep -qE 'D=[0-9]+' && echo "$status" | grep -qE 'F=[0-9]+'; then desk=1; break; fi
-  sleep 3
-done
+  console=$(ssh_root 'who | grep console | awk "{print \$1}"' 2>/dev/null || true)
+  if [ "$console" != "$GUEST_USER" ]; then
+    say "typing the login password at the login window"
+    for _ in 1 2 3; do
+      # shellcheck disable=SC2016  # expands in the guest shell, not here
+      [ "$(ssh_root 'who | grep console | awk "{print \$1}"' 2>/dev/null || true)" = "$GUEST_USER" ] && break
+      # the login window can be late: typing into nothing leaves the session at login
+      ssh_root 'pgrep -x loginwindow >/dev/null' 2>/dev/null || sleep 2
+      python3 -I "$HERE/qmp-login.py" "$WORK/desktop/qmp.sock" "$PW" || say "warning: QMP login keys failed"
+      sleep 5
+    done
+  fi
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    # shellcheck disable=SC2016  # expands in the guest shell, not here
+    status=$(ssh_root 'echo C=$(who | grep console | awk "{print \$1}"); echo W=$(pgrep -x WindowServer); echo D=$(pgrep -x Dock); echo F=$(pgrep -x Finder)' 2>/dev/null || true)
+    echo "$status" >> "$WORK/desktop/desktop.log"
+    if echo "$status" | grep -qx "C=$GUEST_USER" && echo "$status" | grep -qE 'D=[0-9]+' && echo "$status" | grep -qE 'F=[0-9]+'; then desk=1; break; fi
+    sleep 3
+  done
+else
+  # console only: the guest sshd does not always answer on the lab disk, and autologin means no ssh is needed to log in.
+  # Read the screen instead: a light field at the bottom centre is the login window, and after the password the frame
+  # changes well past the clock's own repaint. A runner whose sshd does answer takes the branch above.
+  [ "$DESKTOP_ONLY" = 1 ] || fail "no guest ssh within ${SECS}s (see $WORK/desktop/qemu.out)"
+  say "no guest ssh; reading the login from the screen"
+  python3 -I "$HERE/login-check.py" "$WORK/desktop/qmp.sock" "$PW" "$deadline" \
+    || fail "the login window did not clear within ${SECS}s (see $WORK/desktop/desktop.log)"
+  desk=1
+fi
 [ "$desk" = 1 ] || fail "Dock and Finder did not start within ${SECS}s (see $WORK/desktop/desktop.log)"
 say "desktop session ready, taking a frame"
 # The first screendump can land on the blank frame the login transition leaves behind; retry before giving up.

@@ -31,8 +31,12 @@ def cfg(**kw) -> Arm64Config:
 
 
 def load_bridge():
+    return load_bridge_like("console-fb")
+
+
+def load_bridge_like(name: str):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("console_fb", HELPERS / "console-fb.py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), HELPERS / (name + ".py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -65,6 +69,7 @@ def test_the_start_script_waits_then_boots_the_guest_and_starts_the_viewer():
     assert "runuser -l snapintosh -c" in script
     assert "snapintosh console" in script and "--vnc 5900" in script and "--work" in script
     assert f"qmp={CONSOLE_QMP}" in script and "[ -S \"$qmp\" ]" in script
+    assert f"rm -f {CONSOLE_QMP}" in script
     assert f"python3 -I {CONSOLE_BRIDGE} --qmp \"$qmp\"" in script
     assert "vtconsole" in script
     assert "wait -n" in script and "exit \"$rc\"" in script
@@ -127,6 +132,35 @@ def test_desktop_only_run_sh_and_boot_sh_support_VNC_NO_PASS():
     assert 'wait "$qemu_pid"' in run
     boot = (HELPERS / "boot.sh").read_text()
     assert boot.count("VNC_NO_PASS") >= 2
+
+
+def test_the_offline_pass_writes_the_password_hash_and_autologin():
+    run = (HELPERS / "run.sh").read_text()
+    assert "pbkdf2_hmac(\"sha512\"" in run and "40000, 128" in run
+    assert "FIRSTBOOT_SALT=%s FIRSTBOOT_ENTROPY=%s" in run
+    assert "SNAPINTOSH_AUTOLOGIN_FORCE=1" in run and "goldenctl.py\" extra" in run
+    plist = (HELPERS / "user-plist.sh").read_text()
+    assert "SALTED-SHA512-PBKDF2" in plist and "<integer>40000</integer>" in plist
+    assert "FIRSTBOOT_SALT" in plist and "FIRSTBOOT_ENTROPY" in plist
+    assert '"*"' not in plist
+
+
+def test_the_console_does_not_need_ssh_to_reach_the_desktop():
+    run = (HELPERS / "run.sh").read_text()
+    assert "login-check.py" in run
+    assert '[ "$DESKTOP_ONLY" = 1 ] || fail "no guest ssh' in run
+    helper = (HELPERS / "login-check.py").read_text()
+    assert "FIELD_LIGHT" in helper and "qmp-login.py" in helper
+
+
+def test_login_check_sees_a_light_field_as_the_login_window():
+    helper = load_bridge_like("login-check")
+    light = bytes([230, 230, 230]) * 200 * 200
+    dark = bytes([30, 30, 30]) * 200 * 200
+    assert helper.field_mean(200, 200, light) > helper.FIELD_LIGHT
+    assert helper.field_mean(200, 200, dark) < helper.FIELD_LIGHT
+    assert helper.changed(dark, light) == 200 * 200
+    assert helper.changed(dark, dark) == 0
 
 
 def run_cli(tmp_path, args):

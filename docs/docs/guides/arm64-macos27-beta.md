@@ -78,7 +78,7 @@ snapintosh firstboot --disk /home/snapintosh/macos.raw --aux /home/snapintosh/au
   --template /home/snapintosh/golden-policy.img4 --user snap --password-file /home/snapintosh/password
 ```
 
-`--dry-run` prints the plan and writes nothing. The verb reads `vuid`, `nsih`, `spih` from the restored disk and `lpnh`, `rpnh` from the aux bank 0, builds the LocalPolicy with `lib/install/mkpolicy-hack.py`, and runs one single-user boot and one desktop boot. Both boots are bounded by `--secs` (1500 by default). On success QEMU is left running.
+`--dry-run` prints the plan and writes nothing. The verb reads `vuid`, `nsih`, `spih` from the restored disk and `lpnh`, `rpnh` from the aux bank 0, builds the LocalPolicy with `lib/install/mkpolicy-hack.py`, and runs one single-user boot and one desktop boot. The single-user pass writes the account and its password hash (`SALTED-SHA512-PBKDF2`, what `dscl` writes) and sets autologin, so the desktop logs in by itself; if it does not, the password is typed at the login window. Both boots are bounded by `--secs` (1500 by default). On success QEMU is left running.
 
 `snapintosh console` is the same desktop boot without the offline pass, for a disk firstboot has finished (the verb `osx-console.service` runs at every VM start). It takes the same inputs plus `--ssh-state DIR` (the offline pass's ssh key, `~/.local/share/snapintosh/firstboot/ssh-state` by default) and `--vnc PORT` (5900 by default), keeps VNC on loopback without a password and waits for the guest to exit. `--dry-run` prints the plan.
 

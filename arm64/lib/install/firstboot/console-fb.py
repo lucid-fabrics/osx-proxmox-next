@@ -138,7 +138,7 @@ def show(qmp: Qmp, framebuffer, fps: float) -> None:
             if failures >= 30:
                 print("console-fb: the guest stopped answering; exiting so the unit restarts it", flush=True)
                 raise SystemExit(1)
-            time.sleep(delay)
+            time.sleep(1.0)
             continue
         failures = 0
         try:
