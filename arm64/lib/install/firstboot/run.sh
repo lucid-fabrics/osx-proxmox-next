@@ -2,16 +2,19 @@
 # firstboot: restored macOS disk to a running desktop, no Mac and no manual step.
 #
 # usage: run.sh --disk FILE --aux FILE --ecid N --kdk DIR --template FILE [--user U] [--password-file F]
-#                [--secs N] [--work DIR]
+#                [--secs N] [--work DIR] [--desktop-only] [--vnc PORT] [--ssh-state DIR]
 # The LocalPolicy is built from the disk and aux; a single-user offline pass installs the sshd job, creates the
 # account and sets autologin; one normal boot then sets the password, waits for Dock/Finder and takes a screendump.
 # QEMU is left running on success, with VNC on loopback and the tunnel line printed.
+# --desktop-only skips the offline pass and boots the desktop it already prepared (the osx-console unit runs this on
+# every VM start), keeps VNC on loopback without a password and waits for the guest to exit.
 set -Eeuo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SNAP_HOME=${SNAPINTOSH_HOME:-$HOME/.local/share/snapintosh}
 PREFIX=${SNAPINTOSH_PREFIX:-$SNAP_HOME/prefix}
 LIB=${SNAPINTOSH_LIB:-$HOME/.local/share/snapintosh/lib}
 DISK=""; AUX=""; ECID=""; KDK=""; TEMPLATE=""; GUEST_USER=snap; PASSWORD_FILE=""; SECS=1500; WORK=$SNAP_HOME/firstboot
+DESKTOP_ONLY=0; VNC_PORT=${VNC_PORT:-5900}; SSH_STATE=""
 while [ $# -gt 0 ]; do
   case $1 in
     --disk) DISK=$2; shift ;;
@@ -23,6 +26,9 @@ while [ $# -gt 0 ]; do
     --password-file) PASSWORD_FILE=$2; shift ;;
     --secs) SECS=$2; shift ;;
     --work) WORK=$2; shift ;;
+    --desktop-only) DESKTOP_ONLY=1 ;;
+    --vnc) VNC_PORT=$2; shift ;;
+    --ssh-state) SSH_STATE=$2; shift ;;
     *) echo "firstboot: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -32,6 +38,8 @@ done
 PW=${SNAPINTOSH_GUEST_PASSWORD:-snaplab}
 if [ -n "$PASSWORD_FILE" ]; then IFS= read -r PW < "$PASSWORD_FILE" || { echo "cannot read $PASSWORD_FILE" >&2; exit 2; }; fi
 [ -n "$PW" ] || { echo "firstboot: the guest password is empty" >&2; exit 2; }
+[[ $VNC_PORT =~ ^[0-9]+$ ]] && [ "$VNC_PORT" -ge 5900 ] && [ "$VNC_PORT" -le 5999 ] \
+  || { echo "firstboot: --vnc takes a port from 5900 to 5999" >&2; exit 2; }
 QEMU=${FIRSTBOOT_QEMU:-$PREFIX/bin/qemu-system-aarch64}
 SINGLE_QEMU=${FIRSTBOOT_SINGLE_QEMU:-$QEMU}
 AMBROSIA=${FIRSTBOOT_AMBROSIA:-$LIB/install/ambrosia-m3.bin}
@@ -97,6 +105,7 @@ else
 fi
 eval "$(python3 -I "$HERE/patch-points.py" "$LIB/install/hackkey.pem")"
 
+if [ "$DESKTOP_ONLY" = 0 ]; then
 say "single-user offline pass (bound ${SECS}s)"
 MODE=single ECID="$ECID" DISK="$DISK" AUX="$WORK/single/aux" QEMU="$SINGLE_QEMU" AMBROSIA="$AMBROSIA" RAM="${FIRSTBOOT_SINGLE_RAM:-6G}" \
   PATCH_FIND="$PATCH_FIND" PATCH_REPL="$PATCH_REPL" SINGLE_MEMFD="${FIRSTBOOT_SINGLE_MEMFD:-1}" \
@@ -139,6 +148,13 @@ PY
 fi
 wait "$qemu_pid" 2>/dev/null || true
 say "offline pass done"
+else
+  # the offline pass already made the ssh key and the account; reuse its ssh state so the desktop boot can drive the guest
+  [ -n "$SSH_STATE" ] || SSH_STATE=$SNAP_HOME/firstboot/ssh-state
+  [ -s "$SSH_STATE/id_ed25519" ] || fail "no firstboot ssh key at $SSH_STATE (run firstboot first, or pass --ssh-state)"
+  cp -a "$SSH_STATE/." "$WORK/ssh-state/"
+  say "desktop only: reusing the firstboot ssh state at $SSH_STATE"
+fi
 
 say "normal desktop boot (bound ${SECS}s)"
 values "$DISK" "$AUX_EFF" "$WORK/desktop/preboot" "$WORK/desktop/values.sh"
@@ -147,7 +163,7 @@ policy "$WORK/desktop/policy.img4" "$TEMPLATE"
 cp "$WORK/single/aux" "$WORK/desktop/aux"
 MODE=desktop ECID="$ECID" DISK="$DISK" AUX="$WORK/desktop/aux" QEMU="$QEMU" AMBROSIA="$AMBROSIA" RAM="${FIRSTBOOT_RAM:-6G}" \
   CPUS="${FIRSTBOOT_CPUS:-8}" PATCH_FIND="$PATCH_FIND" PATCH_REPL="$PATCH_REPL" VNC_PORT="$VNC_PORT" \
-  SNAPINTOSH_LIB="$LIB" MEMFD_HOLD=86400 bash "$HERE/boot.sh" "$WORK/desktop" "$WORK/desktop/policy.img4" 0
+  VNC_NO_PASS="${VNC_NO_PASS:-0}" SNAPINTOSH_LIB="$LIB" MEMFD_HOLD=86400 bash "$HERE/boot.sh" "$WORK/desktop" "$WORK/desktop/policy.img4" 0
 qemu_pid=$(cat "$WORK/desktop/qemu.pid")
 deadline=$(( $(date +%s) + SECS ))
 up=0
@@ -190,6 +206,13 @@ for _ in $(seq 1 12); do
   sleep 5
 done
 [ "$frame_ok" = 1 ] || fail "the captured frame is black"
+if [ "$DESKTOP_ONLY" = 1 ]; then
+  say "desktop ready; VNC on 127.0.0.1:$VNC_PORT, no password (loopback only)"
+  say "waiting for the guest to exit (systemd restarts this and the console)"
+  trap - ERR
+  wait "$qemu_pid" || exit $?
+  exit 0
+fi
 cat > "$WORK/desktop/vnc.txt" <<EOF
 VNC: ssh -L $VNC_PORT:127.0.0.1:$VNC_PORT -i <runner key> snapintosh@<runner address>
      then open vnc://127.0.0.1:$VNC_PORT or vncviewer 127.0.0.1:$VNC_PORT

@@ -62,7 +62,11 @@ osx-next-cli arm64 apply --vmid 310 --name macos27-runner --storage local-lvm \
 - `--ipsw-file` copies an IPSW from the Proxmox host to the runner; that is the fastest path when the file is already there. Without it (and without a runner path in `--ipsw`) the runner runs `snapintosh fetch --build 26B131` before the restore.
 - The planner polls `qm guest cmd <vmid> network-get-interfaces` through the guest agent, then copies the inputs with `scp` and the host key at `/root/.ssh/osx-next-arm64-<vmid>`. Enable the guest agent (the plan does) and give the runner a reachable bridge.
 
-Progress is in `/var/lib/osx-next-arm64/status` inside the runner and in `/var/log/osx-next-arm64.log`. The values are `fetching-source`, `building`, `waiting-for-inputs`, `fetching-ipsw`, `installing-macos`, `firstboot` and finally `ready`; a failed step says `failed: <command>`.
+Progress is in `/var/lib/osx-next-arm64/status` inside the runner and in `/var/log/osx-next-arm64.log`. The values are `fetching-source`, `building`, `waiting-for-inputs`, `fetching-ipsw`, `installing-macos`, `firstboot`, `switching-kernel` and finally `ready`; a failed step says `failed: <command>`.
+
+Start in Proxmox is the entry point. After `ready` the runner reboots into the full Debian kernel (the cloud kernel has no bochs DRM, so the VGA has no framebuffer) and the enabled `osx-console` unit runs at every VM start: it waits for the network and the disk, boots the guest desktop with `snapintosh console`, and then runs the framebuffer bridge (`lib/install/firstboot/console-fb.py`). The bridge takes the guest screen from QMP screendump, scaled to fit, and writes it to `/dev/fb0`, which is the runner's VGA and what the Proxmox console shows; it also forwards the VM's keys and pointer to the guest with QMP input events. Press Start (or run `qm start <vmid>`) and watch the guest boot: no SSH tunnel, no VNC client and no X server on the runner. The unit restarts the guest and the bridge when the guest exits; `systemctl status osx-console` and `journalctl -u osx-console` inside the runner say what it is doing.
+
+A runner made before this change keeps `--vga serial0` and no unit: set `qm set <vmid> --vga std`, copy `/usr/local/sbin/osx-console-start` and `/etc/systemd/system/osx-console.service` from a new runner, then `systemctl enable --now osx-console`. The bridge ships in the runner's `/opt/osx-next-arm64` tree, so a new runner has it already.
 
 ## Standalone firstboot
 
@@ -76,20 +80,24 @@ snapintosh firstboot --disk /home/snapintosh/macos.raw --aux /home/snapintosh/au
 
 `--dry-run` prints the plan and writes nothing. The verb reads `vuid`, `nsih`, `spih` from the restored disk and `lpnh`, `rpnh` from the aux bank 0, builds the LocalPolicy with `lib/install/mkpolicy-hack.py`, and runs one single-user boot and one desktop boot. Both boots are bounded by `--secs` (1500 by default). On success QEMU is left running.
 
+`snapintosh console` is the same desktop boot without the offline pass, for a disk firstboot has finished (the verb `osx-console.service` runs at every VM start). It takes the same inputs plus `--ssh-state DIR` (the offline pass's ssh key, `~/.local/share/snapintosh/firstboot/ssh-state` by default) and `--vnc PORT` (5900 by default), keeps VNC on loopback without a password and waits for the guest to exit. `--dry-run` prints the plan.
+
 ## Memory
 
-Use 12 GB for the runner and 6 GB for the guest (10 GB is the floor). The restore was OOM-killed on an 8 GB runner and on a 6 GB guest with 8 vCPUs; the working shape is a 10 GB runner, 12 vCPUs, a 6 GB guest and a second swap file. The cloud-init setup adds one swap file; add a second (`/swap2`) only on a memory-tight host. `--memory 8192` is the minimum, not the comfortable size.
+Use 12 GB for the runner and 6 GB for the guest (10 GB is the floor). The restore was OOM-killed on an 8 GB runner and on a 6 GB guest with 8 vCPUs; the working shape is a 10 GB runner, 12 vCPUs, a 6 GB guest and a second swap file. The desktop boot that the console runs was OOM-killed on a 10 GB runner with only a 4 GB swap file in the lab, so 12 GB is the comfortable size now that the display runs on the runner. The cloud-init setup adds two swap files and keeps them in `/etc/fstab`, so they come back after the reboot into the full kernel; `--memory 8192` is the minimum, not the comfortable size.
 
-## VNC
+## The console and VNC
 
-The desktop QEMU listens on `127.0.0.1:5900` inside the runner with a random password. Tunnel it from your workstation and open the VNC client:
+The console of the runner (Proxmox's Start button) shows the guest's own screen. At every VM start `osx-console.service` waits for the network and the disk, runs `snapintosh console` as the runner user, and then runs `lib/install/firstboot/console-fb.py`: the guest frame comes from the guest's QMP screendump, is scaled to fit and centred, and is written to the runner's `/dev/fb0`; the VM's PS/2 keyboard and USB tablet are read from `/dev/input` and sent to the guest with QMP input events. There is no X server and no VNC client in that path. The guest screen is 1440x1080 and the bochs framebuffer is 1280x800, so the picture is scaled down to fit with black margins.
+
+The guest's VNC port is still `127.0.0.1:5900` inside the runner (the console's QEMU keeps it for debugging, without a password). For a remote client, tunnel it from your workstation and connect with any VNC client:
 
 ```
 ssh -L 5900:127.0.0.1:5900 -i /root/.ssh/osx-next-arm64-310 snapintosh@<runner address>
-vncviewer 127.0.0.1:5900
+vncviewer -SecurityTypes None 127.0.0.1:5900
 ```
 
-The password file is the `vnc.pass` path printed with the tunnel line in `/var/log/osx-next-arm64.log` (mode 600, usually under `/home/snapintosh/.local/share/snapintosh/firstboot/desktop/`). The guest account is `snap` and its password is the one supplied to `--password-file`.
+A firstboot run still uses a random password on its own desktop QEMU (the `vnc.pass` path is printed with the tunnel line in `/var/log/osx-next-arm64.log`, mode 600); the console's stream has none. The guest account is `snap` and its password is the one supplied to `--password-file`.
 
 ## Expected speed
 
@@ -108,7 +116,7 @@ On 6 shared threads expect roughly three times slower (Dock about 196 s, drag ab
 
 - On a host with few or weak cores (6 to 8) the first Safari launch of a boot can loop through "A problem repeatedly occurred" for 2 to 5 minutes before it settles. It is not a crash of the emulator. Wait it out.
 - No audio.
-- No local display window: use VNC or the Proxmox serial console of the runner.
+- The guest has no local display window; the Proxmox console of the runner is the guest's screen once `osx-console` is up, and VNC on 127.0.0.1:5900 remains for debugging.
 - The first boot after a build is slower (it fills the translation cache); the second one is faster.
 
 ## From the command line

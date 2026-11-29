@@ -52,6 +52,12 @@ def test_the_plan_creates_a_tagged_runner_and_starts_it_last():
     assert steps[-1].argv == ["qm", "start", "478"]
 
 
+def test_the_runner_console_is_the_std_vga_and_the_serial_port_stays():
+    create = by_title(build_arm64_plan(cfg()), "Create the runner VM").argv
+    assert create[create.index("--vga") + 1] == "std"
+    assert create[create.index("--serial0") + 1] == "socket"
+
+
 def test_disk_comes_from_the_chosen_storage_and_is_grown():
     steps = build_arm64_plan(cfg(disk_gb=150))
     assert by_title(steps, "Import the disk").argv[3:5] == ["--scsi0", (

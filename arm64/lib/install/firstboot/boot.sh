@@ -90,10 +90,14 @@ else
   cmd+=(-object "memory-backend-file,id=ram0,size=$RAM,mem-path=$(cat "$W/memfd.path"),share=on,align=2M"
         -serial "file:$W/serial.log" -qmp "unix:$W/qmp.sock,server=on,wait=off")
   if [ -n "${VNC_PORT:-}" ]; then
-    python3 -I -c 'import secrets,string;print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(10)))' > "$W/vnc.pass"
-    chmod 600 "$W/vnc.pass"
-    cmd+=(-L "$PREFIX/share/qemu" -object "secret,id=vncsec,file=$W/vnc.pass"
-          -vnc "127.0.0.1:$((VNC_PORT - 5900)),password-secret=vncsec")
+    if [ "${VNC_NO_PASS:-0}" = 1 ]; then
+      cmd+=(-L "$PREFIX/share/qemu" -vnc "127.0.0.1:$((VNC_PORT - 5900))")
+    else
+      python3 -I -c 'import secrets,string;print("".join(secrets.choice(string.ascii_letters+string.digits) for _ in range(10)))' > "$W/vnc.pass"
+      chmod 600 "$W/vnc.pass"
+      cmd+=(-L "$PREFIX/share/qemu" -object "secret,id=vncsec,file=$W/vnc.pass"
+            -vnc "127.0.0.1:$((VNC_PORT - 5900)),password-secret=vncsec")
+    fi
   fi
 fi
 cmd+=(-drive "if=pflash,format=raw,file.filename=$AUX,file.locking=off"
@@ -124,8 +128,12 @@ if [ "$MODE" = desktop ]; then
     -netdev "user,id=net0,ipv6=off,hostfwd=tcp:127.0.0.1:$PORT-:22"
     -device "virtio-net-pci,netdev=net0,romfile=,mac=52:54:00:76:61:70")
   if [ -n "${VNC_PORT:-}" ]; then
-    cmd+=(-L "$PREFIX/share/qemu" -object "secret,id=vncsec,file=$W/vnc.pass"
-          -vnc "127.0.0.1:$((VNC_PORT - 5900)),password-secret=vncsec")
+    if [ "${VNC_NO_PASS:-0}" = 1 ]; then
+      cmd+=(-L "$PREFIX/share/qemu" -vnc "127.0.0.1:$((VNC_PORT - 5900))")
+    else
+      cmd+=(-L "$PREFIX/share/qemu" -object "secret,id=vncsec,file=$W/vnc.pass"
+            -vnc "127.0.0.1:$((VNC_PORT - 5900)),password-secret=vncsec")
+    fi
   fi
 fi
 if [ "$SECS" = 0 ]; then

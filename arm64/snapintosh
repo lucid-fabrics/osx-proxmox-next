@@ -414,6 +414,71 @@ cmd_firstboot() {
     --template "$template" --user "$user" --secs "$secs" ${work:+--work "$work"} ${pw:+--password-file "$pw"}
 }
 
+# console: the VM start path. Boots the desktop on a disk firstboot has already finished, keeps VNC on loopback
+# without a password (the viewer is the only client) and stays in the foreground until the guest exits, so the
+# osx-console systemd unit can restart it. Proxmox's Start button runs this; it is not a remote-access command.
+cmd_console() {
+  local disk="" aux="" ecid="" kdk="" template="" user=snap pw="" work="" vnc=5900 ssh_state="" secs=1500 dry=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --disk) disk=${2:-}; shift ;;
+      --aux) aux=${2:-}; shift ;;
+      --ecid) ecid=${2:-}; shift ;;
+      --kdk) kdk=${2:-}; shift ;;
+      --template) template=${2:-}; shift ;;
+      --user) user=${2:-}; shift ;;
+      --password-file) pw=${2:-}; shift ;;
+      --work) work=${2:-}; shift ;;
+      --vnc) vnc=${2:-}; shift ;;
+      --ssh-state) ssh_state=${2:-}; shift ;;
+      --secs) secs=${2:-}; shift ;;
+      --dry-run) dry=1 ;;
+      -h|--help) usage; return 0 ;;
+      *) install_die "unknown option $1 (console takes --disk --aux --ecid --kdk --template [--user] [--password-file] [--vnc PORT] [--ssh-state DIR] [--work DIR] [--secs N] [--dry-run])" ;;
+    esac
+    shift
+  done
+  [ -n "$disk" ] && [ -n "$aux" ] && [ -n "$ecid" ] && [ -n "$kdk" ] && [ -n "$template" ] \
+    || install_die "usage: console --disk F --aux F --ecid N --kdk DIR --template FILE [--user U] [--vnc PORT] [--dry-run]"
+  install_path_ok "$disk" || install_die "--disk: an absolute path of letters, digits and . _ + @ / - (no ..)"
+  install_path_ok "$aux" || install_die "--aux: an absolute path of letters, digits and . _ + @ / - (no ..)"
+  install_path_ok "$kdk" || install_die "--kdk: an absolute path of letters, digits and . _ + @ / - (no ..)"
+  install_path_ok "$template" || install_die "--template: an absolute path of letters, digits and . _ + @ / - (no ..)"
+  # shellcheck disable=SC2015
+  [[ $ecid =~ ^[0-9]{1,20}$ ]] && python3 -I -c 'import sys; raise SystemExit(not 0 < int(sys.argv[1]) < 2**64)' "$ecid" \
+    || install_die "--ecid: decimal digits (at most 20), not 0 and below 2^64"
+  [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || install_die "--user: lower case letters, digits, _ and -, at most 32, not starting with a digit or dash"
+  [[ $vnc =~ ^[0-9]+$ ]] && [ "$vnc" -ge 5900 ] && [ "$vnc" -le 5999 ] || install_die "--vnc: a port from 5900 to 5999"
+  [[ $secs =~ ^[0-9]+$ ]] || install_die "--secs: a whole number of seconds"
+  [ -f "$disk" ] || install_die "no such disk: $disk"
+  [ -f "$aux" ] || install_die "no such aux image: $aux"
+  [ -e "$kdk" ] || install_die "no such KDK: $kdk"
+  [ -f "$template" ] || install_die "no such policy template: $template"
+  if [ -n "$pw" ]; then install_path_ok "$pw" || install_die "--password-file: an absolute path of letters, digits and . _ + @ / - (no ..)"; [ -f "$pw" ] || install_die "no such password file: $pw"; fi
+  if [ -n "$ssh_state" ]; then install_path_ok "$ssh_state" || install_die "--ssh-state: an absolute path of letters, digits and . _ + @ / - (no ..)"; fi
+  if [ -n "$work" ]; then install_path_ok "$work" || install_die "--work: an absolute path of letters, digits and . _ + @ / - (no ..)"; fi
+  if [ "$dry" = 1 ]; then
+    echo "console plan (dry run, nothing is written)"
+    echo "  disk:     $disk (a disk firstboot has finished; the offline pass is skipped)"
+    echo "  aux:      $aux (the same aux firstboot used for the policy)"
+    echo "  ecid:     $ecid"
+    echo "  kdk:      $kdk (AppleVPBootPolicy kext)"
+    echo "  template: $template (golden LocalPolicy img4)"
+    echo "  user:     $user"
+    echo "  work:     ${work:-$HOME_DIR/console}"
+    echo "  vnc:      127.0.0.1:$vnc, no password (loopback only, the console viewer is the only client)"
+    echo "  1. build the LocalPolicy with lib/install/mkpolicy-hack.py"
+    echo "  2. desktop boot: prefix QEMU, memfd RAM, NBD overlay, Kernel patch, local-policy.img4, KeepAppleGfx"
+    echo "  3. set the guest password if needed, wait for Dock and Finder, capture a screendump"
+    echo "  4. wait for the guest to exit; the osx-console unit restarts this and the viewer"
+    return 0
+  fi
+  export SNAPINTOSH_HOME="$HOME_DIR" SNAPINTOSH_PREFIX="$PREFIX" SNAPINTOSH_LIB="$LIB" VNC_NO_PASS=1
+  bash "$LIB/install/firstboot/run.sh" --disk "$disk" --aux "$aux" --ecid "$ecid" --kdk "$kdk" \
+    --template "$template" --user "$user" --secs "$secs" --desktop-only --vnc "$vnc" \
+    ${ssh_state:+--ssh-state "$ssh_state"} ${work:+--work "$work"} ${pw:+--password-file "$pw"}
+}
+
 usage() {
   cat <<'EOF'
 usage: snapintosh <command> [options]
@@ -464,6 +529,11 @@ usage: snapintosh <command> [options]
                              3 is install-pending (restore done, first-boot LocalPolicy still needed: --policy),
                              other is a failure. --tss allows the requests to Apple's TSS; the first boot and the
                              Ambrosia patch remain, see lib/install/README.md
+  console --disk F --aux F --ecid N --kdk DIR --template FILE [--user U] [--vnc PORT] [--ssh-state DIR] [--dry-run]
+                             boot the desktop on a disk firstboot has finished, keep VNC on loopback with no password
+                             and stay up until the guest exits: the osx-console systemd unit runs this on every VM
+                             start, so Start in Proxmox is the entry point. --vnc picks the port (default 5900).
+                             --dry-run prints the plan and writes nothing.
   bench [options]            measure boot to ssh and Dock, Safari cold launch, drag fps, resume time and Safari from a resume:
                              N runs (--runs, default 3), JSON plus a table with median and spread, host info (see README).
                              --save-settle S (default 120) is the snapshot settle; all options: bench --help
@@ -2024,6 +2094,7 @@ case $sub in
   bench) cmd_bench "$@" ;;
   install) cmd_install "$@" ;;
   firstboot) cmd_firstboot "$@" ;;
+  console) cmd_console "$@" ;;
   status) cmd_status "$@" ;;
   ""|-h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

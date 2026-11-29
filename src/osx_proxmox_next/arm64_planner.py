@@ -163,10 +163,11 @@ def build_arm64_plan(config: Arm64Config) -> list[PlanStep]:
         raise ValueError(f"Invalid arm64 config: {'; '.join(issues)}")
     vmid = str(config.vmid)
     image = f"{IMAGE_DIR}/{DEBIAN_IMAGE_URL.rsplit('/', 1)[1]}"
+    # --vga std: the Proxmox console is the VM's VGA, where osx-console puts the guest desktop; --serial0 stays for qm terminal
     create = [
         "qm", "create", vmid, "--name", config.name, "--memory", str(config.memory_mb),
         "--cores", str(config.cores), "--cpu", "host", "--ostype", "l26", "--machine", "q35",
-        "--scsihw", "virtio-scsi-single", "--net0", _net0(config), "--serial0", "socket", "--vga", "serial0",
+        "--scsihw", "virtio-scsi-single", "--net0", _net0(config), "--serial0", "socket", "--vga", "std",
         "--agent", "enabled=1", "--tags", ARM64_TAG, "--onboot", "0",
     ]
     if config.cpu_units:

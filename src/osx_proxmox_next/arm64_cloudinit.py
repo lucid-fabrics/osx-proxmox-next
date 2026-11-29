@@ -1,8 +1,11 @@
 """The runner VM's cloud-init files for the macOS 27 arm64 (beta) target.
 
-Two files: a cloud-config (vendor data, so Proxmox's own user and key settings still apply) and the setup script it
-writes. The script only fetches the arm64/ tree, installs what `snapintosh build --deps --apt` lists and runs
-`snapintosh`; the knowledge of how to build lives there, not here. No password and no key is written into either file."""
+A cloud-config (vendor data, so Proxmox's own user and key settings still apply) with the setup script, the console
+unit and the two scripts it runs. The setup script only fetches the arm64/ tree, installs what
+`snapintosh build --deps --apt` lists and runs `snapintosh`; the knowledge of how to build lives there, not here.
+The console unit is what makes Proxmox's Start button the entry point: at every VM boot it waits for the network and
+the disk, boots the guest desktop and shows it full screen on the VM's own display. No password and no key is
+written into any of these files."""
 
 from __future__ import annotations
 
@@ -24,12 +27,78 @@ from .arm64 import (
     Arm64Config,
 )
 
-__all__ = ["INSTALL_DIR", "LOG_PATH", "STATUS_PATH", "render_cloud_init", "render_setup_script"]
+__all__ = ["CONSOLE_BRIDGE", "CONSOLE_QMP", "CONSOLE_START_PATH", "CONSOLE_UNIT_PATH", "INSTALL_DIR", "LOG_PATH",
+           "STATUS_PATH", "render_cloud_init", "render_console_unit", "render_console_start", "render_setup_script"]
 
 INSTALL_DIR = "/opt/osx-next-arm64"
 LOG_PATH = "/var/log/osx-next-arm64.log"
 STATUS_PATH = "/var/lib/osx-next-arm64/status"
 SETUP_PATH = "/usr/local/sbin/osx-next-arm64-setup"
+CONSOLE_START_PATH = "/usr/local/sbin/osx-console-start"
+CONSOLE_UNIT_PATH = "/etc/systemd/system/osx-console.service"
+CONSOLE_BRIDGE = f"{INSTALL_DIR}/lib/install/firstboot/console-fb.py"
+CONSOLE_WORK = f"/home/{RUNNER_USER}/.local/share/snapintosh/console"
+CONSOLE_QMP = f"{CONSOLE_WORK}/desktop/qmp.sock"
+
+# The console unit: every VM start boots the guest desktop and puts it on the VM's display. It waits for the network
+# and the disk (both in the unit and in the script, so a slow boot or a late upload cannot start it half ready), and
+# Restart=always brings the guest and the viewer back when the guest exits.
+_CONSOLE_UNIT = """\
+[Unit]
+Description=macOS 27 guest desktop on the VM console
+Wants=network-online.target
+After=network-online.target local-fs.target
+ConditionPathExists={disk}
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/osx-console-start
+Restart=always
+RestartSec=15
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+# The start script runs as root from the unit. It waits for the network and the disk, boots the guest as the runner
+# user with `snapintosh console`, then runs the framebuffer bridge: the guest screen comes from QMP screendump and
+# goes to /dev/fb0, which is the VM's VGA and what the Proxmox console shows. No X server and no VNC client are in
+# that path. The bridge also forwards the VM's keys and pointer to the guest.
+_CONSOLE_START = """\
+#!/bin/bash
+# Written by osx-proxmox-next: the VM start path. Waits for the network and the disk, boots the macOS guest desktop,
+# then puts the guest screen on the VM's own display and forwards its keys and pointer. systemd restarts this when
+# the guest exits.
+set -Eeuo pipefail
+export HOME=/root
+say() {{ echo "osx-console: $1"; logger -t osx-console "$1" 2>/dev/null || true; }}
+for _ in $(seq 1 180); do ip route get 1.1.1.1 >/dev/null 2>&1 && break; sleep 2; done
+for _ in $(seq 1 180); do [ -s {disk} ] && break; sleep 2; done
+[ -s {disk} ] || {{ say "no disk at {disk}"; exit 1; }}
+# a restart may find the guest QEMU, the nbd server and the memory holder a killed attempt left behind; clear them
+# so the ports are free and the qcow2 overlay is not locked
+runuser -l {user} -c 'pkill -x qemu-system-aar || true; pkill -x qemu-nbd || true; pkill -f "memfdhold[.]py" || true' 2>/dev/null || true
+say "booting the guest desktop"
+runuser -l {user} -c {console_cmd} &
+boot=$!
+trap 'kill "$boot" 2>/dev/null || true' EXIT
+qmp={qmp}
+for _ in $(seq 1 300); do
+  kill -0 "$boot" 2>/dev/null || {{ wait "$boot"; exit $?; }}
+  [ -S "$qmp" ] && break
+  sleep 1
+done
+[ -S "$qmp" ] || {{ say "no guest QMP socket at $qmp"; exit 1; }}
+# the guest owns the VGA now: take the kernel console off it so a message cannot paint over the guest screen
+for vt in /sys/class/vtconsole/vtcon*/bind; do [ -e "$vt" ] && echo 0 > "$vt" 2>/dev/null || true; done
+say "starting the console framebuffer"
+python3 -I {bridge} --qmp "$qmp" &
+view=$!
+if wait -n "$boot" "$view"; then rc=0; else rc=$?; fi
+kill "$boot" "$view" 2>/dev/null || true
+exit "$rc"
+"""
 
 _SETUP = """\
 #!/bin/bash
@@ -59,10 +128,17 @@ if ! swapon --show --noheadings | grep -q .; then
   {{ fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null \
     && swapon /swapfile; }} || echo "no swap file: continuing without"
 fi
+# both files stay after the reboot into the full kernel, where the console needs the headroom too
+if [ -e /swapfile ] && ! grep -q '^/swapfile ' /etc/fstab 2>/dev/null; then
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
 # a second file is the safety net the restore needs: 6 GiB guest, m2bhost and the QEMU stack on a 10 GiB runner
 if [ ! -e /swap2 ]; then
   {{ fallocate -l 6G /swap2 && chmod 600 /swap2 && mkswap /swap2 >/dev/null && swapon /swap2; }} \
     || echo "no second swap file: continuing with the first"
+fi
+if [ -e /swap2 ] && ! grep -q '^/swap2 ' /etc/fstab 2>/dev/null; then
+  echo '/swap2 none swap sw 0 0' >> /etc/fstab
 fi
 
 say installing-packages
@@ -122,11 +198,40 @@ if [ -n "$firstboot_kdk" ]; then
   say firstboot
   as_user {snap} firstboot{firstboot_args}
   say ready
+  # firstboot left its desktop QEMU running on a qcow2 overlay; stop it before the reboot so the disk is quiet
+  as_user 'pkill -x qemu-system-aar || true'
+  sync
 else
   say installed
 fi
+
+# The cloud kernel has no bochs DRM: no /dev/dri and no framebuffer, so the console viewer cannot reach the VM's VGA.
+# Install the full kernel, drop the cloud one (the top grub entry follows the newest kernel) and reboot into it.
+say switching-kernel
+cloud=$(dpkg-query -W -f '${{Package}}\n' 'linux-image-*-cloud-amd64' 2>/dev/null || true)
+[ -z "$cloud" ] || apt-get purge -y $cloud linux-image-cloud-amd64 || echo "could not remove the cloud kernel: continuing"
+[ -z "$firstboot_kdk" ] || systemctl enable osx-console.service
+sync
+say console-ready
+systemctl reboot
 """
 
+
+def render_console_unit(config: Arm64Config) -> str:
+    """The osx-console unit: every VM start boots the guest desktop and shows it on the VM's display."""
+    return _CONSOLE_UNIT.format(disk=quote(runner_disk(config)))
+
+
+def render_console_start(config: Arm64Config) -> str:
+    """The root start script: wait for the network and the disk, run `snapintosh console`, then the framebuffer bridge."""
+    parts = ["--disk", quote(runner_disk(config)), "--aux", quote(runner_aux(config)),
+             "--ecid", quote(config.ecid or "0"), "--kdk", quote(UPLOAD_KDK), "--template", quote(UPLOAD_TEMPLATE),
+             "--user", quote(config.guest_user), "--vnc", "5900", "--work", quote(CONSOLE_WORK)]
+    if config.password_file:
+        parts.extend(["--password-file", quote(UPLOAD_PASSWORD)])
+    console_cmd = quote(f"{INSTALL_DIR}/snapintosh console " + " ".join(parts))
+    return _CONSOLE_START.format(disk=quote(runner_disk(config)), user=RUNNER_USER, console_cmd=console_cmd,
+                                 qmp=quote(CONSOLE_QMP), bridge=quote(CONSOLE_BRIDGE))
 
 def _renderer_env(config: Arm64Config) -> str:
     """`env RENDERER_URL=... RENDERER_SHA256=... ` when the build reads the renderer from somewhere else, else nothing."""
@@ -200,8 +305,8 @@ def _indent(text: str, pad: str) -> str:
 
 
 def render_cloud_init(config: Arm64Config) -> str:
-    """The cloud-config that makes the runner build the beta on its first boot."""
-    return (
+    """The cloud-config that makes the runner build the beta on its first boot and shows the desktop on every start."""
+    text = (
         "#cloud-config\n"
         "package_update: false\n"
         "packages:\n"
@@ -209,12 +314,27 @@ def render_cloud_init(config: Arm64Config) -> str:
         "  - ca-certificates\n"
         "  - tar\n"
         "  - qemu-guest-agent\n"
+        # the VM console: the full kernel is what gives the VGA a bochs DRM framebuffer (/dev/fb0); no X is needed
+        "  - linux-image-amd64\n"
         "write_files:\n"
         f"  - path: {SETUP_PATH}\n"
         "    permissions: '0755'\n"
         "    content: |\n"
         f"{_indent(render_setup_script(config), '      ')}"
-        "runcmd:\n"
-        "  - [systemctl, enable, --now, qemu-guest-agent]\n"
-        f"  - [systemd-run, --unit=osx-next-arm64, --no-block, {SETUP_PATH}]\n"
     )
+    if firstboot_args(config):
+        text += (
+            f"  - path: {CONSOLE_UNIT_PATH}\n"
+            "    permissions: '0644'\n"
+            "    content: |\n"
+            f"{_indent(render_console_unit(config), '      ')}"
+            f"  - path: {CONSOLE_START_PATH}\n"
+            "    permissions: '0755'\n"
+            "    content: |\n"
+            f"{_indent(render_console_start(config), '      ')}"
+        )
+    text += "runcmd:\n  - [systemctl, enable, --now, qemu-guest-agent]\n"
+    if firstboot_args(config):
+        text += "  - [systemctl, enable, osx-console.service]\n"
+    text += f"  - [systemd-run, --unit=osx-next-arm64, --no-block, {SETUP_PATH}]\n"
+    return text
