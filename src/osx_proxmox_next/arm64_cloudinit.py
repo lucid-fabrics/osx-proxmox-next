@@ -78,9 +78,11 @@ for _ in $(seq 1 180); do [ -s {disk} ] && break; sleep 2; done
 [ -s {disk} ] || {{ say "no disk at {disk}"; exit 1; }}
 # a restart may find the guest QEMU, the nbd server and the memory holder a killed attempt left behind; clear them
 # so the ports are free and the qcow2 overlay is not locked. The QMP socket file of a killed QEMU lingers: remove it,
-# or the bridge below connects to the dead socket before boot.sh has started the new QEMU.
+# or the bridge below connects to the dead socket before boot.sh has started the new QEMU. The overlay is rebuilt
+# too: an old one layers guest state from a previous start over the disk firstboot prepared (a password hash from
+# before, an autologin that no longer matches), and the desktop never logs in.
 runuser -l {user} -c 'pkill -x qemu-system-aar || true; pkill -x qemu-nbd || true; pkill -f "memfdhold[.]py" || true' 2>/dev/null || true
-rm -f {qmp}
+rm -f {qmp} {overlay}
 say "booting the guest desktop"
 runuser -l {user} -c {console_cmd} &
 boot=$!
@@ -233,7 +235,8 @@ def render_console_start(config: Arm64Config) -> str:
         parts.extend(["--password-file", quote(UPLOAD_PASSWORD)])
     console_cmd = quote(f"{INSTALL_DIR}/snapintosh console " + " ".join(parts))
     return _CONSOLE_START.format(disk=quote(runner_disk(config)), user=RUNNER_USER, console_cmd=console_cmd,
-                                 qmp=quote(CONSOLE_QMP), bridge=quote(CONSOLE_BRIDGE))
+                                 qmp=quote(CONSOLE_QMP), bridge=quote(CONSOLE_BRIDGE),
+                                 overlay=quote(f"{CONSOLE_WORK}/desktop/root.qcow2"))
 
 def _renderer_env(config: Arm64Config) -> str:
     """`env RENDERER_URL=... RENDERER_SHA256=... ` when the build reads the renderer from somewhere else, else nothing."""
