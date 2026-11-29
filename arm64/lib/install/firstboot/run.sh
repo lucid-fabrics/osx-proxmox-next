@@ -41,12 +41,9 @@ done
 PW=${SNAPINTOSH_GUEST_PASSWORD:-snaplab}
 if [ -n "$PASSWORD_FILE" ]; then IFS= read -r PW < "$PASSWORD_FILE" || { echo "cannot read $PASSWORD_FILE" >&2; exit 2; }; fi
 [ -n "$PW" ] || { echo "firstboot: the guest password is empty" >&2; exit 2; }
-# The account's password is written offline, in the single-user pass, as the SALTED-SHA512-PBKDF2 hash dscl would write.
-# The earlier flow set it over ssh on the first boot, which the lab's guest sshd does not always serve.
-HASH=$(PW="$PW" python3 -I -c 'import base64, hashlib, os; pw=os.environ["PW"].encode(); salt=os.urandom(32); print(base64.b64encode(salt).decode()); print(base64.b64encode(hashlib.pbkdf2_hmac("sha512", pw, salt, 40000, 128)).decode())') \
-  || { echo "firstboot: could not compute the password hash" >&2; exit 2; }
-SALT_B64=$(printf '%s\n' "$HASH" | sed -n 1p)
-ENTROPY_B64=$(printf '%s\n' "$HASH" | sed -n 2p)
+# The account and its password are written offline, in the single-user pass, as the ShadowHashData record that
+# user-record.py builds on the host. Unlike the earlier ssh step it needs no guest sshd, and unlike a bare
+# SALTED-SHA512-PBKDF2 dict the login session reads the hash.
 [[ $VNC_PORT =~ ^[0-9]+$ ]] && [ "$VNC_PORT" -ge 5900 ] && [ "$VNC_PORT" -le 5999 ] \
   || { echo "firstboot: --vnc takes a port from 5900 to 5999" >&2; exit 2; }
 QEMU=${FIRSTBOOT_QEMU:-$PREFIX/bin/qemu-system-aarch64}
@@ -128,7 +125,11 @@ done
 [ -S "$WORK/single/serial.sock" ] || fail "no serial socket after 300s"
 python3 -I "$HELPER/persist-sshd.py" "$WORK/single/serial.sock" "$WORK/ssh-state" \
   || fail "persist-sshd.py failed"
-python3 -I - "$HERE/user-plist.sh" "$WORK/single/serial.sock" "$GUEST_USER" "$HELPER" "$WORK/single/offline.log" "$SALT_B64" "$ENTROPY_B64" <<'PY' \
+# The password hash is built here, where Python and a clean entropy source are known good, and the staged
+# record carries it: the single-user shell has no DirectoryService and its scripts must stay POSIX sh.
+printf '%s' "$PW" | python3 -I "$HERE/user-record.py" --user "$GUEST_USER" --out "$WORK/single/user-record.plist" \
+  || { echo "firstboot: could not build the user record" >&2; exit 2; }
+python3 -I - "$HERE/user-plist.sh" "$WORK/single/serial.sock" "$GUEST_USER" "$HELPER" "$WORK/single/offline.log" "$WORK/single/user-record.plist" <<'PY' \
   || fail "user-plist.sh failed"
 import importlib.util, os, shlex, sys
 from pathlib import Path
@@ -136,8 +137,10 @@ spec = importlib.util.spec_from_file_location("ps", os.path.join(sys.argv[4], "p
 ps = importlib.util.module_from_spec(spec); spec.loader.exec_module(ps)
 sock = Path(sys.argv[2]); stage = ps.discover_stage(sock)
 ps.upload(sock, stage, "user-plist.sh", open(sys.argv[1], "rb").read(), 0o700)
-cmd = "FIRSTBOOT_USER=%s FIRSTBOOT_SALT=%s FIRSTBOOT_ENTROPY=%s %s" % (
-    shlex.quote(sys.argv[3]), shlex.quote(sys.argv[6]), shlex.quote(sys.argv[7]), shlex.quote(stage + "/user-plist.sh"))
+ps.upload(sock, stage, "user-record.plist", open(sys.argv[6], "rb").read(), 0o600)
+proof = " FIRSTBOOT_PROOF=1" if os.environ.get("SNAPINTOSH_FIRSTBOOT_PROOF") == "1" else ""
+cmd = "FIRSTBOOT_USER=%s FIRSTBOOT_RECORD=%s%s %s" % (
+    shlex.quote(sys.argv[3]), shlex.quote(stage + "/user-record.plist"), proof, shlex.quote(stage + "/user-plist.sh"))
 out = ps.run_serial(sock, cmd, timeout=300)
 print(out)
 open(sys.argv[5], "a").write(out)

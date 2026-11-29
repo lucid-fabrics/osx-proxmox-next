@@ -3,11 +3,11 @@
 
 usage: login-check.py QMP_SOCKET PASSWORD DEADLINE_SECONDS
 
-Takes a QMP screendump. A light field at the bottom centre is the login window's password field: then the password is
-typed with qmp-login.py and the screen is polled until it changes well past the clock's own repaint. Without that field
-the desktop is already up (autologin), and the check returns at once. Exit 0 when the desktop is up, 1 when the frame
-never changed, 2 on bad use. This is the console's fallback for `snapintosh console`; a runner whose sshd answers is
-handled by ssh in run.sh and never calls this.
+Waits for a real frame (a blank boot frame reads as black and used to be accepted), then looks for the login
+window's password pill at the bottom centre. Without it the desktop is already up (autologin), and the check
+returns at once. With it the password is typed with qmp-login.py and the screen is polled until it changes well
+past the clock's own repaint. Exit 0 when the desktop is up, 1 when the frame never changed, 2 on bad use. This
+is the console's fallback for `snapintosh console`; a runner whose sshd answers is handled by ssh in run.sh.
 """
 from __future__ import annotations
 
@@ -20,8 +20,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = "/dev/shm/osx-login-check.ppm"
-FIELD_LIGHT = 160          # the password field is a light pill (about 184); the wallpaper under it is about 90
-CHANGE_SHARE = 50          # the desktop replaces the login window: more than 1/50 of the pixels differ
+MIN_MEAN = 20.0            # a boot frame that is mostly black reads 0.6 to 2.6; the login window reads 84
+PILL_PEAK = 230            # the password pill is near white (255); the desktop wallpaper under it peaks about 190
+PILL_SHARE = 12.0          # and it covers more than 12% of the pill box; the wallpaper covers under 8%
+CHANGE_SHARE = 100         # the desktop replaces the login window: more than 1/100 of the pixels differ
 
 
 def load(name: str):
@@ -53,11 +55,20 @@ def frame_mean(width: int, height: int, data: bytes) -> float:
     return sum(data[i] for i in range(0, len(data), stride)) / max(1, len(range(0, len(data), stride)))
 
 
-def field_mean(width: int, height: int, data: bytes) -> float:
-    box = [(data[(y * width + x) * 3] + data[(y * width + x) * 3 + 1] + data[(y * width + x) * 3 + 2]) / 3.0
-           for y in range(int(height * 0.86), int(height * 0.90))
-           for x in range(int(width * 0.44), int(width * 0.56))]
-    return sum(box) / len(box) if box else 0.0
+def field_stats(width: int, height: int, data: bytes) -> tuple[float, float, int]:
+    """mean brightness, share of near-white pixels and peak brightness of the password pill box"""
+    values = [(data[(y * width + x) * 3] + data[(y * width + x) * 3 + 1] + data[(y * width + x) * 3 + 2]) / 3.0
+              for y in range(int(height * 0.87), int(height * 0.91))
+              for x in range(int(width * 0.45), int(width * 0.52))]
+    if not values:
+        return 0.0, 0.0, 0
+    light = sum(1 for value in values if value > 150) * 100.0 / len(values)
+    return sum(values) / len(values), light, int(max(values))
+
+
+def login_window(width: int, height: int, data: bytes) -> bool:
+    _, light, peak = field_stats(width, height, data)
+    return peak >= PILL_PEAK and light >= PILL_SHARE
 
 
 def changed(before: bytes, after: bytes) -> int:
@@ -76,15 +87,15 @@ def main() -> int:
         try:
             shot(qmp_path, PROBE)
             width, height, before = pixels(PROBE)
-            if frame_mean(width, height, before) > 2.0:
+            if frame_mean(width, height, before) > MIN_MEAN:
                 break
         except (OSError, RuntimeError, ValueError) as error:
             print("login-check: no frame yet: %s" % error, flush=True)
         time.sleep(5)
-    if not before or frame_mean(width, height, before) <= 2.0:
+    if not before or frame_mean(width, height, before) <= MIN_MEAN:
         print("login-check: the guest screen stayed black", flush=True)
         return 1
-    if field_mean(width, height, before) <= FIELD_LIGHT:
+    if not login_window(width, height, before):
         print("login-check: desktop is up", flush=True)
         return 0
     print("login-check: login window, typing the password", flush=True)

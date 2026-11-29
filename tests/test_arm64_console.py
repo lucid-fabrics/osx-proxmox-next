@@ -90,6 +90,48 @@ def test_the_bridge_maps_keys_and_renders_the_guest_frame_for_the_framebuffer():
     assert frame[0:3] == bytes([0, 0, 0])
 
 
+def test_the_bridge_reads_whole_evdev_records_from_short_reads():
+    bridge = load_bridge()
+    payload = bytes(range(24))
+
+    class Chunks:
+        def __init__(self, chunks):
+            self.chunks = list(chunks)
+
+        def read(self, size):
+            return self.chunks.pop(0) if self.chunks else b""
+
+    pieces = [payload[0:5], payload[5:10], payload[10:15], payload[15:22], payload[22:24]]
+    assert bridge.read_event(Chunks(pieces)) == payload
+    assert bridge.read_event(Chunks([payload[0:10]])) == payload[0:10]
+
+
+def test_the_bridge_serialises_qmp_commands_between_the_viewer_and_the_readers():
+    import threading
+    import time
+
+    bridge = load_bridge()
+    qmp = object.__new__(bridge.Qmp)
+    qmp.lock = threading.Lock()
+    active: list[int] = []
+    peak: list[int] = []
+
+    def fake(name, args):
+        active.append(1)
+        peak.append(len(active))
+        time.sleep(0.02)
+        active.pop()
+        return name
+
+    qmp._cmd = fake
+    threads = [threading.Thread(target=qmp.cmd, args=("c%d" % i,)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert max(peak) == 1
+
+
 def test_the_cloud_config_installs_the_full_kernel_and_the_unit():
     text = render_cloud_init(cfg())
     assert "  - linux-image-amd64" in text
@@ -134,15 +176,45 @@ def test_desktop_only_run_sh_and_boot_sh_support_VNC_NO_PASS():
     assert boot.count("VNC_NO_PASS") >= 2
 
 
-def test_the_offline_pass_writes_the_password_hash_and_autologin():
+def test_the_offline_pass_writes_the_password_record_and_autologin():
     run = (HELPERS / "run.sh").read_text()
-    assert "pbkdf2_hmac(\"sha512\"" in run and "40000, 128" in run
-    assert "FIRSTBOOT_SALT=%s FIRSTBOOT_ENTROPY=%s" in run
+    assert "user-record.py" in run and "FIRSTBOOT_RECORD" in run
+    assert "printf '%s' \"$PW\" |" in run
+    assert '"user-password"' not in run
     assert "SNAPINTOSH_AUTOLOGIN_FORCE=1" in run and "goldenctl.py\" extra" in run
     plist = (HELPERS / "user-plist.sh").read_text()
-    assert "SALTED-SHA512-PBKDF2" in plist and "<integer>40000</integer>" in plist
-    assert "FIRSTBOOT_SALT" in plist and "FIRSTBOOT_ENTROPY" in plist
-    assert '"*"' not in plist
+    assert "FIRSTBOOT_RECORD" in plist and 'cp "$R" "$F"' in plist
+    assert "com.apple.SetupAssistant" in plist and "FIRSTBOOT_PROOF" in plist
+    assert "pbkdf2" not in plist.lower() and '"*"' not in plist
+
+
+def test_the_user_record_carries_the_shadow_hash_a_login_reads():
+    helper = load_bridge_like("user-record")
+    import hashlib
+    import plistlib
+
+    record = helper.record("snap", b"snaplab")
+    assert record["name"] == ["snap"] and record["uid"] == ["501"] and record["gid"] == ["20"]
+    assert record["passwd"] == ["********"]
+    assert ";ShadowHash;" in record["authentication_authority"][0]
+    inner = plistlib.loads(record["ShadowHashData"][0])
+    hashed = inner["SALTED-SHA512-PBKDF2"]
+    assert hashed["iterations"] == helper.ITERATIONS == 40000
+    assert len(hashed["salt"]) == helper.SALT_BYTES == 32
+    assert len(hashed["entropy"]) == helper.ENTROPY_BYTES == 128
+    assert hashlib.pbkdf2_hmac("sha512", b"snaplab", hashed["salt"], 40000, 128) == hashed["entropy"]
+
+
+def test_user_record_reads_the_password_from_stdin_and_writes_the_file(tmp_path):
+    import plistlib
+
+    out = tmp_path / "user-record.plist"
+    check = subprocess.run(["python3", "-I", str(HELPERS / "user-record.py"), "--user", "snap",
+                            "--out", str(out)], input="snaplab", text=True, capture_output=True)
+    assert check.returncode == 0, check.stderr
+    record = plistlib.loads(out.read_bytes())
+    assert record["home"] == ["/Users/snap"] and record["shell"] == ["/bin/zsh"]
+    assert "ShadowHashData" in record
 
 
 def test_the_console_does_not_need_ssh_to_reach_the_desktop():
@@ -150,17 +222,30 @@ def test_the_console_does_not_need_ssh_to_reach_the_desktop():
     assert "login-check.py" in run
     assert '[ "$DESKTOP_ONLY" = 1 ] || fail "no guest ssh' in run
     helper = (HELPERS / "login-check.py").read_text()
-    assert "FIELD_LIGHT" in helper and "qmp-login.py" in helper
+    assert "MIN_MEAN" in helper and "login_window" in helper and "qmp-login.py" in helper
 
 
-def test_login_check_sees_a_light_field_as_the_login_window():
+def _frame_with_pill(width: int, height: int, pill: bool) -> bytes:
+    data = bytearray(bytes([90, 90, 90]) * width * height)
+    if pill:
+        for y in range(int(height * 0.87), int(height * 0.91)):
+            for x in range(int(width * 0.45), int(width * 0.52)):
+                i = (y * width + x) * 3
+                data[i] = data[i + 1] = data[i + 2] = 250
+    return bytes(data)
+
+
+def test_login_check_sees_the_password_pill_as_the_login_window():
     helper = load_bridge_like("login-check")
-    light = bytes([230, 230, 230]) * 200 * 200
-    dark = bytes([30, 30, 30]) * 200 * 200
-    assert helper.field_mean(200, 200, light) > helper.FIELD_LIGHT
-    assert helper.field_mean(200, 200, dark) < helper.FIELD_LIGHT
-    assert helper.changed(dark, light) == 200 * 200
-    assert helper.changed(dark, dark) == 0
+    login = _frame_with_pill(200, 200, True)
+    desktop = _frame_with_pill(200, 200, False)
+    black = bytes([0, 0, 0]) * 200 * 200
+    assert helper.login_window(200, 200, login)
+    assert not helper.login_window(200, 200, desktop)
+    assert helper.frame_mean(200, 200, login) > helper.MIN_MEAN
+    assert helper.frame_mean(200, 200, black) < helper.MIN_MEAN
+    assert helper.changed(black, login) == 200 * 200
+    assert helper.changed(black, black) == 0
 
 
 def run_cli(tmp_path, args):

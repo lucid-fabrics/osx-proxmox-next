@@ -55,9 +55,15 @@ class Qmp:
         sock.connect(path)
         self.stream = sock.makefile("rw")
         self.stream.readline()
+        self.lock = threading.Lock()
         self.cmd("qmp_capabilities")
 
     def cmd(self, name: str, **args):
+        # the display loop and one reader per device share this connection: one command and its reply at a time
+        with self.lock:
+            return self._cmd(name, args)
+
+    def _cmd(self, name: str, args: dict):
         self.stream.write(json.dumps({"execute": name, "arguments": args}) + "\n")
         self.stream.flush()
         while True:
@@ -179,12 +185,23 @@ def forward(qmp: Qmp, keyboard: str, mouse: str) -> None:
         threading.Thread(target=_reader, args=(qmp, handle, role), daemon=True).start()
 
 
+def read_event(handle) -> bytes:
+    """One full evdev record: read() on a device file can return short, and a dropped fragment loses a key."""
+    raw = handle.read(24)
+    while raw and len(raw) < 24:
+        more = handle.read(24 - len(raw))
+        if not more:
+            break
+        raw += more
+    return raw
+
+
 def _reader(qmp: Qmp, handle, role: str) -> None:
     touch = False
     low_x, high_x = abs_range(handle, ABS_X) if role == "mouse" else (0, ABS_MAX)
     low_y, high_y = abs_range(handle, ABS_Y) if role == "mouse" else (0, ABS_MAX)
     while True:
-        raw = handle.read(24)
+        raw = read_event(handle)
         if len(raw) < 24:
             return
         _, _, kind, code, value = struct.unpack("<qqHHi", raw)
