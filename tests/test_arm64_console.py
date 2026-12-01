@@ -72,7 +72,7 @@ def test_the_start_script_waits_then_boots_the_guest_and_starts_the_viewer():
     assert f"qmp={CONSOLE_QMP}" in script and "[ -S \"$qmp\" ]" in script
     assert f"rm -f {CONSOLE_QMP}" in script
     assert f"rm -f {CONSOLE_QMP} {CONSOLE_WORK}/desktop/root.qcow2" in script
-    assert f"python3 -I {CONSOLE_BRIDGE} --qmp \"$qmp\"" in script
+    assert f"python3 -I {CONSOLE_BRIDGE} --qmp \"$qmp\" --vnc \"127.0.0.1:5900\"" in script
     assert "vtconsole" in script
     assert "wait -n" in script and "exit \"$rc\"" in script
     # a restart clears the guest QEMU a killed attempt left behind, so the ports are free
@@ -106,6 +106,54 @@ def test_the_bridge_reads_whole_evdev_records_from_short_reads():
     pieces = [payload[0:5], payload[5:10], payload[10:15], payload[15:22], payload[22:24]]
     assert bridge.read_event(Chunks(pieces)) == payload
     assert bridge.read_event(Chunks([payload[0:10]])) == payload[0:10]
+
+
+def test_the_pointer_is_mapped_through_the_same_fit_as_the_picture():
+    bridge = load_bridge()
+    middle = bridge.ABS_MAX * 960 // 1919
+    right_edge = 1680 * bridge.ABS_MAX // 1919
+    # contain: the 1440x1080 guest sits at x 240..1680 in the 1920x1080 framebuffer
+    assert bridge.to_guest(0, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 0
+    assert bridge.to_guest(bridge.ABS_MAX, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 1439
+    assert bridge.to_guest(middle, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 719
+    assert bridge.to_guest(right_edge, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 1439
+    # cover keeps the same width for this guest, so the same pixel lands where the picture is
+    assert bridge.to_guest(middle, 1920, 1080, 1440, 1080, bridge.ABS_X, "cover") == 719
+    assert bridge.to_guest(right_edge, 1920, 1080, 1440, 1080, bridge.ABS_X, "cover") == 1259
+    # a small guest is never stretched past its own pixels
+    assert bridge.to_guest(bridge.ABS_MAX, 1920, 1080, 640, 480, bridge.ABS_X, "contain") == 639
+
+
+def test_the_fallback_pointer_uses_the_geometry_that_render_draws():
+    bridge = load_bridge()
+    # 1440x1080 into 1280x800 is drawn at step 2, 720x540, centred at 280,130
+    assert bridge.contain_geometry(1440, 1080, 1280, 800) == (2, 280, 130)
+    assert bridge.to_guest(0, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) == 0
+    assert bridge.to_guest(bridge.ABS_MAX, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) == 1438
+    middle = 640 * bridge.ABS_MAX // 1279
+    assert abs(bridge.to_guest(middle, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) - 720) <= 2
+
+
+def test_the_bridge_forwards_left_right_and_middle_clicks():
+    bridge = load_bridge()
+    sent = []
+    qmp = object.__new__(bridge.Qmp)
+    qmp.cmd = lambda name, **args: sent.append(args["events"][0]["data"])
+    qmp.button(bridge.BTN_LEFT, True)
+    qmp.button(bridge.BTN_RIGHT, True)
+    qmp.button(bridge.BTN_MIDDLE, True)
+    qmp.button(bridge.BTN_TOUCH, True)
+    assert [item["button"] for item in sent] == ["left", "right", "middle", "left"]
+
+    rfb = object.__new__(bridge.Rfb)
+    rfb.button_mask = 0
+    rfb._pointer = lambda: None
+    rfb.button(bridge.BTN_RIGHT, True)
+    assert rfb.button_mask == bridge.BUTTON_RIGHT
+    rfb.button(bridge.BTN_MIDDLE, True)
+    assert rfb.button_mask == bridge.BUTTON_RIGHT | bridge.BUTTON_MIDDLE
+    rfb.button(bridge.BTN_RIGHT, False)
+    assert rfb.button_mask == bridge.BUTTON_MIDDLE
 
 
 def test_the_bridge_serialises_qmp_commands_between_the_viewer_and_the_readers():
