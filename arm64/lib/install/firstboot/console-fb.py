@@ -491,7 +491,7 @@ class Rfb:
     def next_update(self) -> list:
         """Read one FramebufferUpdate and return its rectangles; server messages we do not use are skipped."""
         while True:
-            if not select.select([self.sock], [], [], 0.05)[0]:
+            if not self._buffer and not select.select([self.sock], [], [], 0.05)[0]:
                 raise socket.timeout("no RFB message")   # between messages only, never inside one
             kind = self._read(1)[0]
             if kind == MSG_FB_UPDATE:
@@ -606,13 +606,11 @@ def show_rfb(rfb: Rfb, target, fit: str = "contain") -> None:
         pos_x, pos_y = (cursor.x, cursor.y) if cursor.moved else pointer
         dot_x = int(pos_x * scale_x + off_x)
         dot_y = int(pos_y * scale_y + off_y)
-        if touched or cursor_at != (dot_x, dot_y):
+        if touched or (cursor.width and cursor_at != (dot_x, dot_y)) or cursor.drawn is not None:
             cursor.restore(target)
             if cursor.width:
                 cursor.draw(target, fb_width, fb_height, dot_x - cursor.hot_x, dot_y - cursor.hot_y)
                 cursor_at = (dot_x, dot_y)
-            else:
-                cursor_at = None
             touched = True
         if touched:
             target.flush()
