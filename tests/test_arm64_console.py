@@ -108,6 +108,44 @@ def test_the_bridge_reads_whole_evdev_records_from_short_reads():
     assert bridge.read_event(Chunks([payload[0:10]])) == payload[0:10]
 
 
+def test_the_pointer_is_mapped_through_the_same_fit_as_the_picture():
+    bridge = load_bridge()
+    middle = bridge.ABS_MAX * 960 // 1919
+    right_edge = 1680 * bridge.ABS_MAX // 1919
+    # contain: the 1440x1080 guest sits at x 240..1680 in the 1920x1080 framebuffer
+    assert bridge.to_guest(0, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 0
+    assert bridge.to_guest(bridge.ABS_MAX, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 1439
+    assert bridge.to_guest(middle, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 719
+    assert bridge.to_guest(right_edge, 1920, 1080, 1440, 1080, bridge.ABS_X, "contain") == 1439
+    # cover keeps the same width for this guest, so the same pixel lands where the picture is
+    assert bridge.to_guest(middle, 1920, 1080, 1440, 1080, bridge.ABS_X, "cover") == 719
+    assert bridge.to_guest(right_edge, 1920, 1080, 1440, 1080, bridge.ABS_X, "cover") == 1259
+    # a small guest is never stretched past its own pixels
+    assert bridge.to_guest(bridge.ABS_MAX, 1920, 1080, 640, 480, bridge.ABS_X, "contain") == 639
+
+
+def test_the_bridge_forwards_left_right_and_middle_clicks():
+    bridge = load_bridge()
+    sent = []
+    qmp = object.__new__(bridge.Qmp)
+    qmp.cmd = lambda name, **args: sent.append(args["events"][0]["data"])
+    qmp.button(bridge.BTN_LEFT, True)
+    qmp.button(bridge.BTN_RIGHT, True)
+    qmp.button(bridge.BTN_MIDDLE, True)
+    qmp.button(bridge.BTN_TOUCH, True)
+    assert [item["button"] for item in sent] == ["left", "right", "middle", "left"]
+
+    rfb = object.__new__(bridge.Rfb)
+    rfb.button_mask = 0
+    rfb._pointer = lambda: None
+    rfb.button(bridge.BTN_RIGHT, True)
+    assert rfb.button_mask == bridge.BUTTON_RIGHT
+    rfb.button(bridge.BTN_MIDDLE, True)
+    assert rfb.button_mask == bridge.BUTTON_RIGHT | bridge.BUTTON_MIDDLE
+    rfb.button(bridge.BTN_RIGHT, False)
+    assert rfb.button_mask == bridge.BUTTON_MIDDLE
+
+
 def test_the_bridge_serialises_qmp_commands_between_the_viewer_and_the_readers():
     import threading
     import time

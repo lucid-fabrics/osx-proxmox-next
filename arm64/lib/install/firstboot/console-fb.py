@@ -101,6 +101,8 @@ BTN_TOUCH = 330
 BUTTON_LEFT = 0x01
 BUTTON_MIDDLE = 0x02
 BUTTON_RIGHT = 0x04
+_BUTTON_BITS = {BTN_LEFT: BUTTON_LEFT, BTN_RIGHT: BUTTON_RIGHT, BTN_MIDDLE: BUTTON_MIDDLE, BTN_TOUCH: BUTTON_LEFT}
+_QMP_BUTTONS = {BTN_LEFT: "left", BTN_RIGHT: "right", BTN_MIDDLE: "middle", BTN_TOUCH: "left"}
 EV_KEY, EV_ABS, EV_SYN, EV_REL = 1, 3, 0, 2
 ABS_X, ABS_Y = 0, 1
 REL_X, REL_Y = 0, 1
@@ -109,7 +111,7 @@ RELATIVE_ORIGIN = 0x7FFF
 
 
 class Qmp:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, fb: str = FB) -> None:
         sock = socket.socket(socket.AF_UNIX)
         sock.settimeout(QMP_TIMEOUT)
         sock.connect(path)
@@ -118,6 +120,10 @@ class Qmp:
         self.lock = threading.Lock()
         self.target_x = 0
         self.target_y = 0
+        self.fb_width, self.fb_height = fb_geometry(fb)
+        self.guest_width = 0
+        self.guest_height = 0
+        self.fit = "contain"
         self.cmd("qmp_capabilities")
 
     def cmd(self, name: str, **args):
@@ -145,6 +151,10 @@ class Qmp:
 
     def abs(self, axis: int, value: int) -> None:
         axis_name = "x" if axis == ABS_X else "y"
+        if self.guest_width and self.guest_height:
+            span = (self.guest_width if axis == ABS_X else self.guest_height) - 1
+            pixel = to_guest(value, self.fb_width, self.fb_height, self.guest_width, self.guest_height, axis, self.fit)
+            value = pixel * ABS_MAX // max(1, span)
         self.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": axis_name, "value": value}}])
 
     def rel(self, axis: int, value: int) -> None:
@@ -155,8 +165,10 @@ class Qmp:
             self.target_y = max(0, min(ABS_MAX, self.target_y + value))
             self.abs(ABS_Y, self.target_y)
 
-    def button(self, down: bool) -> None:
-        self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+    def button(self, code: int, down: bool) -> None:
+        name = _QMP_BUTTONS.get(code)
+        if name:
+            self.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": name}}])
 
 
 def fb_geometry(fb: str = FB) -> tuple[int, int]:
@@ -196,8 +208,48 @@ def transform(guest_width: int, guest_height: int, fb_width: int, fb_height: int
     return scale_x, scale_y, (fb_width - guest_width * scale_x) / 2.0, (fb_height - guest_height * scale_y) / 2.0
 
 
+def to_guest(value: int, fb_width: int, fb_height: int, guest_width: int, guest_height: int,
+             axis: int, fit: str = "contain") -> int:
+    """The guest pixel a pointer value points at, through the same transform that places the picture."""
+    fb_span = (fb_width if axis == ABS_X else fb_height) - 1
+    guest_span = (guest_width if axis == ABS_X else guest_height) - 1
+    if fb_span < 1 or guest_span < 1:
+        return 0
+    scale_x, scale_y, off_x, off_y = transform(guest_width, guest_height, fb_width, fb_height, fit)
+    scale, offset = (scale_x, off_x) if axis == ABS_X else (scale_y, off_y)
+    pixel = int((value * fb_span // ABS_MAX - offset) / scale) if scale else 0
+    return max(0, min(guest_span, pixel))
+
+
 def render(src: bytes, width: int, height: int, fb_width: int, fb_height: int, fit: str = "contain") -> bytes:
-    """Scale a PPM frame (RGB) to the framebuffer (BGRX), as the QMP fallback path needs."""
+    """Scale a PPM frame (RGB) to the framebuffer (BGRX), as the QMP fallback path needs.
+
+    contain picks the largest integer step that fits and centres the frame on black, which is what the old fallback
+    did and what keeps a frame at this rate; cover and stretch take the general per-pixel path.
+    """
+    if fit == "contain" and width > 0 and height > 0:
+        step = 1
+        while step < 16 and (width // step > fb_width or height // step > fb_height):
+            step += 1
+        draw_width, draw_height = width // step, height // step
+        left = max(0, (fb_width - draw_width) // 2)
+        top = max(0, (fb_height - draw_height) // 2)
+        frame = bytearray(fb_width * fb_height * 4)
+        stride = fb_width * 4
+        for row in range(min(draw_height, fb_height)):
+            start = row * step * width * 3
+            source = src[start:start + width * 3]
+            red = source[0::3 * step]
+            green = source[1::3 * step]
+            blue = source[2::3 * step]
+            count = min(len(blue), draw_width, fb_width - left)
+            out = bytearray(count * 4)
+            out[0:4 * count:4] = blue[:count]
+            out[1:4 * count:4] = green[:count]
+            out[2:4 * count:4] = red[:count]
+            offset = (top + row) * stride + left * 4
+            frame[offset:offset + 4 * count] = out
+        return bytes(frame)
     frame = bytearray(fb_width * fb_height * 4)
     scale_x, scale_y, off_x, off_y = transform(width, height, fb_width, fb_height, fit)
     stride = fb_width * 4
@@ -260,22 +312,27 @@ def blit_rect(shadow, guest_width: int, guest_height: int, rect: tuple[int, int,
 
 
 class Cursor:
-    """A guest cursor sent by the RFB server as RichCursor, composited over the framebuffer at 1:1."""
+    """A guest cursor sent by the RFB server as RichCursor, composited over the framebuffer at the pointer."""
 
     def __init__(self) -> None:
         self.width = 0
         self.height = 0
         self.pixels = b""
         self.mask = b""
+        self.hot_x = 0
+        self.hot_y = 0
         self.x = 0
         self.y = 0
+        self.moved = False
         self.drawn = None
 
-    def shape(self, width: int, height: int, pixels: bytes, mask: bytes) -> None:
+    def shape(self, width: int, height: int, pixels: bytes, mask: bytes, hot_x: int = 0, hot_y: int = 0) -> None:
         self.width, self.height, self.pixels, self.mask = width, height, pixels, mask
+        self.hot_x, self.hot_y = hot_x, hot_y
 
     def move(self, x: int, y: int) -> None:
         self.x, self.y = x, y
+        self.moved = True
 
     def restore(self, target) -> None:
         if self.drawn is None:
@@ -315,12 +372,12 @@ class Cursor:
 class Rfb:
     """A minimal RFB client: dirty rectangles to /dev/fb0 and keys and absolute pointer back on one connection."""
 
-    def __init__(self, host: str = VNC_HOST, port: int = VNC_PORT) -> None:
+    def __init__(self, host: str = VNC_HOST, port: int = VNC_PORT, fb: str = FB) -> None:
         self.sock = socket.create_connection((host, port), 10)
         self.send_lock = threading.Lock()
         self._buffer = b""
         self.fit = "contain"
-        self.fb_width, self.fb_height = fb_geometry()
+        self.fb_width, self.fb_height = fb_geometry(fb)
         version = self._read(12)
         if not version.startswith(b"RFB "):
             raise RuntimeError("not an RFB server")
@@ -362,8 +419,14 @@ class Rfb:
         return data
 
     def _send(self, data: bytes) -> None:
+        # the socket carries a short read timeout, which also applies to send: a slow send must not raise halfway
         with self.send_lock:
-            self.sock.sendall(data)
+            timeout = self.sock.gettimeout()
+            self.sock.settimeout(None)
+            try:
+                self.sock.sendall(data)
+            finally:
+                self.sock.settimeout(timeout)
 
     def _set_pixel_format(self) -> None:
         self._send(struct.pack(">Bxxx", MSG_SET_PIXEL_FORMAT) + RFB_PIXEL_FORMAT)
@@ -392,13 +455,7 @@ class Rfb:
         self._send(struct.pack(">BBHH", MSG_POINTER_EVENT, self.button_mask, x, y))
 
     def abs(self, axis: int, value: int) -> None:
-        span = (self.width if axis == ABS_X else self.height) - 1
-        fb_span = (self.fb_width if axis == ABS_X else self.fb_height) - 1
-        scale_x, scale_y, off_x, off_y = transform(self.width, self.height, self.fb_width,
-                                                    self.fb_height, self.fit)
-        scale, offset = (scale_x, off_x) if axis == ABS_X else (scale_y, off_y)
-        pixel = int((value * fb_span // ABS_MAX - offset) / scale) if scale else 0
-        pixel = max(0, min(span, pixel))
+        pixel = to_guest(value, self.fb_width, self.fb_height, self.width, self.height, axis, self.fit)
         if axis == ABS_X:
             self.target_x = pixel
         else:
@@ -413,8 +470,11 @@ class Rfb:
             self.target_y = max(0, min(span, self.target_y + value))
         self._pointer()
 
-    def button(self, down: bool) -> None:
-        self.button_mask = (self.button_mask | BUTTON_LEFT) if down else (self.button_mask & ~BUTTON_LEFT)
+    def button(self, code: int, down: bool) -> None:
+        bit = _BUTTON_BITS.get(code)
+        if bit is None:
+            return
+        self.button_mask = (self.button_mask | bit) if down else (self.button_mask & ~bit)
         self._pointer()
 
     def next_update(self) -> list:
@@ -455,7 +515,7 @@ class Rfb:
             elif encoding == ENC_RICH_CURSOR:
                 pixels = self._read(width * height * 4)
                 mask = self._read(((width + 7) // 8) * height)
-                rectangles.append(("cursor", width, height, pixels, mask))
+                rectangles.append(("cursor", width, height, pixels, mask, x, y))
             else:
                 raise RuntimeError("unknown RFB encoding %d" % encoding)
         self.sock.settimeout(0.05)
@@ -468,11 +528,12 @@ def clear_framebuffer(target, fb_width: int, fb_height: int) -> None:
 
 def show_rfb(rfb: Rfb, target, fit: str = "contain") -> None:
     """Apply RFB dirty rectangles to the framebuffer and keep the guest cursor composited at the pointer."""
-    fb_width, fb_height = fb_geometry()
+    fb_width, fb_height = rfb.fb_width, rfb.fb_height
     guest_width, guest_height = rfb.width, rfb.height
     shadow = bytearray(guest_width * guest_height * 4)
     scale_x, scale_y, off_x, off_y = transform(guest_width, guest_height, fb_width, fb_height, fit)
     cursor = Cursor()
+    cursor_at = None
     clear_framebuffer(target, fb_width, fb_height)
     target.flush()
     while True:
@@ -520,25 +581,32 @@ def show_rfb(rfb: Rfb, target, fit: str = "contain") -> None:
                           fb_width, fb_height, scale_x, scale_y, off_x, off_y)
                 touched = True
             elif kind == "cursor":
-                cursor.shape(rectangle[1], rectangle[2], rectangle[3], rectangle[4])
+                cursor.shape(rectangle[1], rectangle[2], rectangle[3], rectangle[4], rectangle[5], rectangle[6])
                 touched = True
             elif kind == "pos":
                 cursor.move(rectangle[1], rectangle[2])
                 touched = True
         rfb.request(0 if resized else 1)
-        if cursor.width:
+        # the server's PointerPos wins when it sends one; otherwise the pointer we injected is the position
+        pos_x, pos_y = (cursor.x, cursor.y) if cursor.moved else (rfb.target_x, rfb.target_y)
+        dot_x = int(pos_x * scale_x + off_x)
+        dot_y = int(pos_y * scale_y + off_y)
+        if cursor.drawn or (cursor.width and (touched or cursor_at != (dot_x, dot_y))):
             cursor.restore(target)
-            fb_x = int(rfb.target_x * scale_x + off_x)
-            fb_y = int(rfb.target_y * scale_y + off_y)
-            cursor.draw(target, fb_width, fb_height, fb_x, fb_y)
+            if cursor.width:
+                cursor.draw(target, fb_width, fb_height, dot_x - cursor.hot_x, dot_y - cursor.hot_y)
+                cursor_at = (dot_x, dot_y)
+            else:
+                cursor_at = None
             touched = True
         if touched:
             target.flush()
 
 
-def show_qmp(qmp: Qmp, target, fps: float, fit: str = "cover") -> None:
+def show_qmp(qmp: Qmp, target, fps: float, fit: str = "contain") -> None:
     path = "/dev/shm/osx-console.ppm"
-    fb_width, fb_height = fb_geometry()
+    fb_width, fb_height = qmp.fb_width, qmp.fb_height
+    qmp.fit = fit
     delay = 1.0 / max(fps, 1.0)
     failures = 0
     while True:
@@ -555,6 +623,7 @@ def show_qmp(qmp: Qmp, target, fps: float, fit: str = "cover") -> None:
             time.sleep(1.0)
             continue
         failures = 0
+        qmp.guest_width, qmp.guest_height = width, height
         try:
             target[:] = render(pixels, width, height, fb_width, fb_height, fit)
             target.flush()
@@ -620,7 +689,6 @@ def read_event(handle) -> bytes:
 
 
 def _reader(sender, handle, role: str) -> None:
-    touch = False
     low_x, high_x = abs_range(handle, ABS_X) if role == "mouse" else (0, ABS_MAX)
     low_y, high_y = abs_range(handle, ABS_Y) if role == "mouse" else (0, ABS_MAX)
     while True:
@@ -632,9 +700,8 @@ def _reader(sender, handle, role: str) -> None:
             if kind == EV_KEY and role == "key":
                 sender.key(code, value != 0)
             elif kind == EV_KEY and role == "mouse":
-                if code in (BTN_LEFT, BTN_TOUCH):
-                    touch = value != 0
-                    sender.button(touch)
+                if code in _BUTTON_BITS:
+                    sender.button(code, value != 0)
             elif kind == EV_ABS and role == "mouse":
                 low, high = (low_x, high_x) if code == ABS_X else (low_y, high_y)
                 sender.abs(code, ABS_MAX * (value - low) // max(1, high - low))
@@ -674,7 +741,7 @@ def main() -> int:
     target = mmap.mmap(fb_handle, fb_width * fb_height * 4, prot=mmap.PROT_READ | mmap.PROT_WRITE)
     if options["vnc"]:
         try:
-            rfb = Rfb(vnc_host, vnc_port)
+            rfb = Rfb(vnc_host, vnc_port, fb_path)
             rfb.fit = str(options["fit"])
             print("console-fb: VNC %dx%d" % (rfb.width, rfb.height), flush=True)
             forward(rfb, str(options["keyboard"]), options["mouse"])
@@ -685,7 +752,7 @@ def main() -> int:
     if not options["qmp"]:
         print("console-fb: --qmp or --vnc is required", file=sys.stderr)
         return 2
-    qmp = Qmp(str(options["qmp"]))
+    qmp = Qmp(str(options["qmp"]), fb_path)
     forward(qmp, str(options["keyboard"]), options["mouse"])
     show_qmp(qmp, target, float(options["fps"]), str(options["fit"]))
     return 0
