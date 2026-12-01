@@ -62,9 +62,10 @@ WantedBy=multi-user.target
 """
 
 # The start script runs as root from the unit. It waits for the network and the disk, boots the guest as the runner
-# user with `snapintosh console`, then runs the framebuffer bridge: the guest screen comes from QMP screendump and
-# goes to /dev/fb0, which is the VM's VGA and what the Proxmox console shows. No X server and no VNC client are in
-# that path. The bridge also forwards the VM's keys and pointer to the guest.
+# user with `snapintosh console`, then runs the framebuffer bridge: the guest screen comes from the guest's loopback
+# VNC or, if that is down, from a QMP screendump, and goes to /dev/fb0, which is the VM's VGA and what the Proxmox
+# console shows. No X server and no VNC client are in that path. The bridge also forwards the VM's keys and pointer
+# to the guest, and maps them through the same fit as the picture, so a click lands where the pointer is.
 _CONSOLE_START = """\
 #!/bin/bash
 # Written by osx-proxmox-next: the VM start path. Waits for the network and the disk, boots the macOS guest desktop,
@@ -97,7 +98,7 @@ done
 # the guest owns the VGA now: take the kernel console off it so a message cannot paint over the guest screen
 for vt in /sys/class/vtconsole/vtcon*/bind; do [ -e "$vt" ] && echo 0 > "$vt" 2>/dev/null || true; done
 say "starting the console framebuffer"
-python3 -I {bridge} --qmp "$qmp" &
+python3 -I {bridge} --qmp "$qmp" --vnc "127.0.0.1:5900" &
 view=$!
 if wait -n "$boot" "$view"; then rc=0; else rc=$?; fi
 kill "$boot" "$view" 2>/dev/null || true

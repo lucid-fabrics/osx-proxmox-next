@@ -72,7 +72,7 @@ def test_the_start_script_waits_then_boots_the_guest_and_starts_the_viewer():
     assert f"qmp={CONSOLE_QMP}" in script and "[ -S \"$qmp\" ]" in script
     assert f"rm -f {CONSOLE_QMP}" in script
     assert f"rm -f {CONSOLE_QMP} {CONSOLE_WORK}/desktop/root.qcow2" in script
-    assert f"python3 -I {CONSOLE_BRIDGE} --qmp \"$qmp\"" in script
+    assert f"python3 -I {CONSOLE_BRIDGE} --qmp \"$qmp\" --vnc \"127.0.0.1:5900\"" in script
     assert "vtconsole" in script
     assert "wait -n" in script and "exit \"$rc\"" in script
     # a restart clears the guest QEMU a killed attempt left behind, so the ports are free
