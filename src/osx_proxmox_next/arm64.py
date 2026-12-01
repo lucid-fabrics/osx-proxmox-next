@@ -42,11 +42,11 @@ DEBIAN_SUMS_URL = "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUM
 KEY_DIR = "/root/.ssh"              # on the Proxmox host: the runner's login key, one pair per runner (osx-next-arm64-<vmid>)
 
 # The runner downloads the arm64/ tree of this repository at {ref} and refuses a file whose sha256 differs. The ref must be a tag
-# or a full commit id (a branch moves), and the checksum is mandatory. The defaults below are pinned to the beta tag;
+# or a full commit id (a branch moves), and the checksum is mandatory. The defaults below are pinned to the v0.40.0 tag;
 # `arm64/scripts/arm64-source-pin.sh <ref>` prints both lines for a new tag.
 DEFAULT_SOURCE_URL = "https://github.com/lucid-fabrics/osx-proxmox-next/archive/{ref}.tar.gz"
-DEFAULT_SOURCE_REF = "v0.39.2-beta.1"
-DEFAULT_SOURCE_SHA256 = "2f5a6cdad7067cb484e5612ccec86db5fb9bacd0ae07b344c3fdd3d68938b1bc"
+DEFAULT_SOURCE_REF = "v0.40.0"
+DEFAULT_SOURCE_SHA256 = "d6b4871e1d4009589f41e93daf69d621a6497338760d7c805c86992ca75d9b15"
 
 MIN_VMID = 100
 MAX_VMID = 999999
