@@ -124,6 +124,16 @@ def test_the_pointer_is_mapped_through_the_same_fit_as_the_picture():
     assert bridge.to_guest(bridge.ABS_MAX, 1920, 1080, 640, 480, bridge.ABS_X, "contain") == 639
 
 
+def test_the_fallback_pointer_uses_the_geometry_that_render_draws():
+    bridge = load_bridge()
+    # 1440x1080 into 1280x800 is drawn at step 2, 720x540, centred at 280,130
+    assert bridge.contain_geometry(1440, 1080, 1280, 800) == (2, 280, 130)
+    assert bridge.to_guest(0, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) == 0
+    assert bridge.to_guest(bridge.ABS_MAX, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) == 1438
+    middle = 640 * bridge.ABS_MAX // 1279
+    assert abs(bridge.to_guest(middle, 1280, 800, 1440, 1080, bridge.ABS_X, "contain", True) - 720) <= 2
+
+
 def test_the_bridge_forwards_left_right_and_middle_clicks():
     bridge = load_bridge()
     sent = []

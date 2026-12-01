@@ -22,6 +22,7 @@ import json
 import math
 import mmap
 import os
+import select
 import socket
 import struct
 import sys
@@ -153,7 +154,8 @@ class Qmp:
         axis_name = "x" if axis == ABS_X else "y"
         if self.guest_width and self.guest_height:
             span = (self.guest_width if axis == ABS_X else self.guest_height) - 1
-            pixel = to_guest(value, self.fb_width, self.fb_height, self.guest_width, self.guest_height, axis, self.fit)
+            pixel = to_guest(value, self.fb_width, self.fb_height, self.guest_width, self.guest_height, axis,
+                             self.fit, self.fit == "contain")
             value = pixel * ABS_MAX // max(1, span)
         self.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": axis_name, "value": value}}])
 
@@ -208,13 +210,32 @@ def transform(guest_width: int, guest_height: int, fb_width: int, fb_height: int
     return scale_x, scale_y, (fb_width - guest_width * scale_x) / 2.0, (fb_height - guest_height * scale_y) / 2.0
 
 
+def contain_geometry(guest_width: int, guest_height: int, fb_width: int, fb_height: int) -> tuple[int, int, int]:
+    """The integer step and the left and top offsets render() uses for a contained frame."""
+    step = 1
+    while step < 16 and (guest_width // step > fb_width or guest_height // step > fb_height):
+        step += 1
+    draw_width, draw_height = guest_width // step, guest_height // step
+    return step, max(0, (fb_width - draw_width) // 2), max(0, (fb_height - draw_height) // 2)
+
+
 def to_guest(value: int, fb_width: int, fb_height: int, guest_width: int, guest_height: int,
-             axis: int, fit: str = "contain") -> int:
-    """The guest pixel a pointer value points at, through the same transform that places the picture."""
+             axis: int, fit: str = "contain", integer: bool = False) -> int:
+    """The guest pixel a pointer value points at, through the same transform that places the picture.
+
+    integer follows the contained frame render() draws for the QMP fallback; the VNC path scales every pixel
+    through transform(), so it passes False.
+    """
     fb_span = (fb_width if axis == ABS_X else fb_height) - 1
     guest_span = (guest_width if axis == ABS_X else guest_height) - 1
     if fb_span < 1 or guest_span < 1:
         return 0
+    if integer and fit == "contain":
+        step, left, top = contain_geometry(guest_width, guest_height, fb_width, fb_height)
+        span = (guest_width // step if axis == ABS_X else guest_height // step) - 1
+        offset = left if axis == ABS_X else top
+        drawn = value * fb_span // ABS_MAX
+        return max(0, min(guest_span, (max(0, min(span, drawn - offset))) * step))
     scale_x, scale_y, off_x, off_y = transform(guest_width, guest_height, fb_width, fb_height, fit)
     scale, offset = (scale_x, off_x) if axis == ABS_X else (scale_y, off_y)
     pixel = int((value * fb_span // ABS_MAX - offset) / scale) if scale else 0
@@ -228,12 +249,8 @@ def render(src: bytes, width: int, height: int, fb_width: int, fb_height: int, f
     did and what keeps a frame at this rate; cover and stretch take the general per-pixel path.
     """
     if fit == "contain" and width > 0 and height > 0:
-        step = 1
-        while step < 16 and (width // step > fb_width or height // step > fb_height):
-            step += 1
+        step, left, top = contain_geometry(width, height, fb_width, fb_height)
         draw_width, draw_height = width // step, height // step
-        left = max(0, (fb_width - draw_width) // 2)
-        top = max(0, (fb_height - draw_height) // 2)
         frame = bytearray(fb_width * fb_height * 4)
         stride = fb_width * 4
         for row in range(min(draw_height, fb_height)):
@@ -407,7 +424,7 @@ class Rfb:
         # the first request is non-incremental: QEMU sends the current frame, then incremental requests carry
         # only the rectangles that changed
         self.request(0)
-        self.sock.settimeout(0.05)   # a short read timeout lets the pointer be redrawn when no frame changes
+        self.sock.settimeout(None)   # the message loop waits with select instead, so a body read never times out
 
     def _read(self, size: int) -> bytes:
         while len(self._buffer) < size:
@@ -419,14 +436,8 @@ class Rfb:
         return data
 
     def _send(self, data: bytes) -> None:
-        # the socket carries a short read timeout, which also applies to send: a slow send must not raise halfway
         with self.send_lock:
-            timeout = self.sock.gettimeout()
-            self.sock.settimeout(None)
-            try:
-                self.sock.sendall(data)
-            finally:
-                self.sock.settimeout(timeout)
+            self.sock.sendall(data)
 
     def _set_pixel_format(self) -> None:
         self._send(struct.pack(">Bxxx", MSG_SET_PIXEL_FORMAT) + RFB_PIXEL_FORMAT)
@@ -480,9 +491,9 @@ class Rfb:
     def next_update(self) -> list:
         """Read one FramebufferUpdate and return its rectangles; server messages we do not use are skipped."""
         while True:
-            self.sock.settimeout(0.05)   # time out only between messages, never inside one
+            if not select.select([self.sock], [], [], 0.05)[0]:
+                raise socket.timeout("no RFB message")   # between messages only, never inside one
             kind = self._read(1)[0]
-            self.sock.settimeout(None)
             if kind == MSG_FB_UPDATE:
                 break
             if kind == 1:  # SetColourMapEntries
@@ -518,7 +529,6 @@ class Rfb:
                 rectangles.append(("cursor", width, height, pixels, mask, x, y))
             else:
                 raise RuntimeError("unknown RFB encoding %d" % encoding)
-        self.sock.settimeout(0.05)
         return rectangles
 
 
@@ -534,6 +544,7 @@ def show_rfb(rfb: Rfb, target, fit: str = "contain") -> None:
     scale_x, scale_y, off_x, off_y = transform(guest_width, guest_height, fb_width, fb_height, fit)
     cursor = Cursor()
     cursor_at = None
+    last_target = None
     clear_framebuffer(target, fb_width, fb_height)
     target.flush()
     while True:
@@ -587,11 +598,15 @@ def show_rfb(rfb: Rfb, target, fit: str = "contain") -> None:
                 cursor.move(rectangle[1], rectangle[2])
                 touched = True
         rfb.request(0 if resized else 1)
-        # the server's PointerPos wins when it sends one; otherwise the pointer we injected is the position
-        pos_x, pos_y = (cursor.x, cursor.y) if cursor.moved else (rfb.target_x, rfb.target_y)
+        # the server's PointerPos wins until the pointer we inject moves; a stale position never sticks
+        pointer = (rfb.target_x, rfb.target_y)
+        if pointer != last_target:
+            cursor.moved = False
+            last_target = pointer
+        pos_x, pos_y = (cursor.x, cursor.y) if cursor.moved else pointer
         dot_x = int(pos_x * scale_x + off_x)
         dot_y = int(pos_y * scale_y + off_y)
-        if cursor.drawn or (cursor.width and (touched or cursor_at != (dot_x, dot_y))):
+        if touched or cursor_at != (dot_x, dot_y):
             cursor.restore(target)
             if cursor.width:
                 cursor.draw(target, fb_width, fb_height, dot_x - cursor.hot_x, dot_y - cursor.hot_y)
