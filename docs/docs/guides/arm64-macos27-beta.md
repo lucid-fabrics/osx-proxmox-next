@@ -35,7 +35,7 @@ network  the runner downloads from cloud.debian.org, github.com, gitlab.com and 
 
 ## One command, end to end
 
-The runner no longer stops at `install-pending`. One `arm64 apply --execute` creates the VM, builds the stack (including the QEMU USB patches), restores macOS, runs the offline firstboot pass, boots the desktop and writes `ready` only after Dock and Finder answer.
+The runner no longer stops at `install-pending`. One `arm64 apply --execute` creates the VM, builds the stack (including the QEMU USB patches), restores macOS, runs the offline firstboot pass, boots the desktop, applies the quiet guest profile (the same 144 launchd labels the Linux golden turns off) and writes `ready` only after Dock and Finder answer.
 
 Supply the Apple inputs on the Proxmox host. They are uploaded to the runner over the generated runner key; nothing Apple is stored in this repository:
 
