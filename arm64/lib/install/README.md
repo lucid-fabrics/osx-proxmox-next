@@ -24,7 +24,7 @@ to a fresh disk with `Status 0` and `AMRError 0`; the disk then booted to a `sna
 | variable | default | meaning |
 | --- | --- | --- |
 | `--ipsw` / `IPSW` | newest `$HOME_DIR/dl/*.ipsw` | the UniversalMac IPSW to restore |
-| `--aux` / `AUX` | `$HOME_DIR/vm/aux.img` | the aux image; its first 16 KiB are dropped for the NVRAM bank |
+| `--aux` / `AUX` | `$HOME_DIR/vm/aux.img` | the aux image; made by `mkaux.py` when missing; its first 16 KiB are dropped for the NVRAM bank |
 | `--ecid` / `ECID` | `ECID` in `$HOME_DIR/vm/machineid.bin` | the machine uuid the restore is personalized for |
 | `--disk` / `DISK` | `$HOME_DIR/vm/install.raw` | the raw disk the restore writes (made when missing) |
 | `BUNDLE` | `$HOME_DIR/install/bundle/restore.cpio` | the Ambrosia restore bundle |
@@ -37,6 +37,12 @@ to a fresh disk with `Status 0` and `AMRError 0`; the disk then booted to a `sna
 
 `mkbundle.py` replaces members of a restore bundle (`apticket.der`, `restore-policy.img4`, `nonce`,
 `boot-args`, ...). `snapintosh install --policy FILE` uses it to add `local-policy.img4`.
+
+`mkaux.py` writes the auxiliary storage when `--aux` names a file that does not exist, so the install needs
+no Mac: Virtualization.framework's 16 KiB header, NVRAM's two banks (seven policy nonces, `boot-volume`,
+`boot-args`) and the ean storage with the bundle's `apticket.der` as the `aptk` entry. Its layout and the
+restore's use of it were checked live on 2026-12-03: a generated aux restored 27.2.1 to a fresh disk with no
+Mac.
 
 ## QEMU with the install patches
 

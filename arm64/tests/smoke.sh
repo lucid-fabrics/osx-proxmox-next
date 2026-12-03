@@ -110,6 +110,8 @@ key = bytes([0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F])
 assert bytes(c ^ key[i % 11] for i, c in enumerate(k)).rstrip(b'\\0') == b'snaplab'
 \""
 t sshwait-unit python3 -I "$HERE/tests/test_sshwait.py"
+t mkaux-unit python3 -I "$HERE/tests/test_mkaux.py"
+t install-aux-made-no-mac bash -c "! grep -q 'the Mac step writes it' '$HERE/snapintosh' && '$HERE/snapintosh' install --help >/dev/null"
 t wallpaper-unit python3 -I "$HERE/tests/test_wallpaper.py"
 t compact-unit python3 -I "$HERE/tests/test_compact.py"
 t hygiene python3 -I "$HERE/tests/test_hygiene.py"

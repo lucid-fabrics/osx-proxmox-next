@@ -289,7 +289,6 @@ cmd_install() {
   install_path_ok "$aux" || install_die "--aux: an absolute path of letters, digits and . _ + @ / - (no ..)"
   install_path_ok "$disk" || install_die "--disk: an absolute path of letters, digits and . _ + @ / - (no ..)"
   [ -f "$ipsw" ] || install_die "no such IPSW: $ipsw"
-  [ -f "$aux" ] || install_die "no such aux image: $aux (the Mac step writes it, or pass --aux FILE)"
   { [[ $ecid =~ ^[0-9]{1,20}$ ]] && python3 -I -c 'import sys; raise SystemExit(not 0 < int(sys.argv[1]) < 2**64)' "$ecid"; } \
     || install_die "--ecid (ECID): decimal digits (at most 20), not 0 and below 2^64"
   if [ -d "$disk" ]; then install_die "--disk is a directory: $disk"; fi
@@ -312,7 +311,7 @@ cmd_install() {
   if [ "$dry" = 1 ]; then
     echo "restore plan (dry run, nothing is written)"
     echo "  ipsw:   $ipsw"
-    echo "  aux:    $aux (its first 16384 bytes become the NVRAM bank)"
+    echo "  aux:    $aux (made with NVRAM and the ean storage when missing; no Mac)"
     echo "  ecid:   $ecid"
     echo "  disk:   $disk ($(if [ -s "$disk" ]; then echo reused; else echo made; fi))"
     if [ -n "$policy" ]; then echo "  policy: $policy (added to the restore bundle as local-policy.img4)"; fi
@@ -335,6 +334,11 @@ cmd_install() {
     python3 -I "$LIB/install/mkbundle.py" "$bundle" "$w/restore-policy.cpio" "local-policy.img4=$policy" \
       || install_die "could not add the policy to the restore bundle"
     bundle=$w/restore-policy.cpio
+  fi
+  if [ ! -f "$aux" ]; then
+    mkdir -p "$(dirname "$aux")"
+    python3 -I "$LIB/install/mkaux.py" --out "$aux" --sfr-bundle "$bundle" --ecid "$ecid" \
+      || install_die "could not write the aux image: $aux"
   fi
   export QEMU AUX=$aux DISK=$disk ECID=$ecid BUNDLE=$bundle RAMDISK=$ramdisk AMBROSIA=$ambrosia IPSW=$ipsw
   export SNAPINTOSH_INSTALL_RUNS=$runs EXTRA=$extra
