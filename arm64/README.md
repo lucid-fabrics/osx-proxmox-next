@@ -2,16 +2,16 @@
 
 Snapintosh runs an arm64 macOS 27 guest on an ordinary x86 Linux box (a virtual machine works). There is no KVM and no Mac involved at run time. The CPU is emulated in software (QEMU TCG, a fork with a `vmapple` machine and a persistent translation cache). The guest boots through Ambrosia, an open boot firmware, instead of Apple's AVPBooter and iBoot. Graphics go through `reims-vgpu` (a paravirtual GPU device) and `metal2vulkan` (Metal commands to Vulkan), so the guest's Metal work lands on your host GPU, or on lavapipe if you have none.
 
-This directory holds the beta: one CLI, `snapintosh`, plus the docs and the sources it builds. `snapintosh install` now carries the Mac-free restore host (code and unit tests; a live end-to-end restore is still a follow-up, `lib/install/README.md`). Read `docs/BLOCKERS.md` before you start: **installing macOS into the guest disk still needs a Mac, once, until that live path is proven**.
+This directory holds the beta: one CLI, `snapintosh`, plus the docs and the sources it builds. `snapintosh install` restores macOS into a fresh disk with no Mac: when `aux.img` is missing it writes the NVRAM and ean storage itself, from the restore bundle's SFR manifest (`lib/install/mkaux.py`). A Mac is optional now, for the `vzinstall` route only. Read `docs/BLOCKERS.md` before you start for the two file inputs firstboot still takes (a KDK and a LocalPolicy template).
 
 ## Legal
 
 We ship no Apple code and no Apple files. You bring your own:
 
 - The macOS restore image (IPSW). `snapintosh fetch` downloads it from Apple's own CDN to your disk. We never host or bundle it.
-- The installed disk, which the one Mac step produces from your IPSW (`disk.img`, `aux.img`, `machineid.bin`, `hardwaremodel.bin`).
+- The installed disk. `snapintosh install` restores it on Linux from your IPSW (`disk.img`, `machineid.bin`, `hardwaremodel.bin`), and writes `aux.img` itself when it is missing. The optional `vzinstall` route on a Mac produces the same files.
 
-`AVPBooter.vmapple2.bin` is no longer an input. Ambrosia (https://github.com/steelbrain/ambrosia, v0.1.3, GPL-2.0-or-later OR LGPL-3.0-or-later) replaces AVPBooter and iBoot, so no Apple boot file is run or needed. Our three small Ambrosia patches (optional config keys) are in `patches/ambrosia/` under the same license, and `snapintosh build` builds Ambrosia from the upstream tag plus those patches. The legacy `--fw avp` path still exists and then needs the AVPBooter file from your own Mac, which you must not redistribute. The install leaves Apple's boot code inside your own `aux.img`; Ambrosia does not run it.
+`AVPBooter.vmapple2.bin` is no longer an input. Ambrosia (https://github.com/steelbrain/ambrosia, v0.1.3, GPL-2.0-or-later OR LGPL-3.0-or-later) replaces AVPBooter and iBoot, so no Apple boot file is run or needed. Our three small Ambrosia patches (optional config keys) are in `patches/ambrosia/` under the same license, and `snapintosh build` builds Ambrosia from the upstream tag plus those patches. The legacy `--fw avp` path still exists and then needs the AVPBooter file from your own Mac, which you must not redistribute. A generated `aux.img` holds no Apple file: NVRAM and the ean storage, with the SFR manifest TSS signed for your ECID. A `vzinstall` aux carries Apple's boot objects in its first 512 KiB; Ambrosia does not run them.
 
 The QEMU fork is GPL and its source goes with any release. The series that makes it is in `patches/qemu/` and the renderer sources come as one checksummed release tarball (`docs/RENDERER.md`).
 
@@ -167,10 +167,10 @@ Mac      once, to install macOS into a disk image (Apple silicon, Virtualization
                                          on 16 threads, 557 s on 6 shared threads; it prints a lot and is not hung)
    snapintosh build --only mesa          only if you have no usable Vulkan GPU
 3. snapintosh fetch                      IPSW from Apple, resumable, size and sha256 checked, exit code non-zero when the download is incomplete or wrong (26A428, 26.6 GB, 10 minutes at 40 MB/s; 6 tries). The
-                                         IPSW is only for the Mac step: copy it to the Mac and delete it on the Linux host (25 GiB)
+                                         IPSW is what snapintosh install restores; the manual make-disk route copies it to a Mac and deletes it on Linux (25 GiB)
    snapintosh fetch --build 26B131       the second supported build (27.2.1, 25.6 GB), see below
    snapintosh fetch --url U --sha256 H   another file: the size the server announces is always checked, the hash only if you give it (without it the tool says so)
-4. snapintosh make-disk mac-steps        the one Mac step (vzinstall, Setup Assistant)
+4. snapintosh make-disk mac-steps        the optional Mac step (vzinstall, Setup Assistant)
    snapintosh make-disk import ./vmdir   import what the Mac produced
 5. snapintosh make-disk adopt-golden F   you already have a golden (a qcow2 overlay chain, for example a
                                          root-quiet3.qcow2 with its ssh key dir): copies the chain next to the imported
@@ -264,9 +264,11 @@ What it gained (release CLI bench, 6-core VM, 5 PGO rounds against 10 of release
 
 How it stays safe: the profile only matches the source at one absolute path and with the same compiler, so the instrumented build, the training boot and the final build all run in one private mount namespace that binds your data directory at a fixed path (as the renderer build does). Nothing of the profile is shipped. The compiler's profile warnings stay on in the final build and the build FAILS when any object of `accel/tcg`, `target/arm` or `hw/vmapple` has no profile or a mismatching one. Everything lives in `$SNAPINTOSH_HOME/pgo-work`: a failed or interrupted build (Ctrl-C, SIGTERM, even SIGKILL, which the next snapintosh command cleans up) removes it and stops what it started, and the working `qemu-system-aarch64` is replaced only after the new one compiled cleanly and starts. The new binary gets its own translation pack, so the first boots after it write a new one.
 
-### The remaining Mac step
+### The optional Mac step
 
-One Mac session, about 15 minutes plus the download: `vzinstall install` restores the IPSW (296 s on an M3 Max), then you click through Setup Assistant by hand (about 3 minutes: account `snap`, automatic login, Shut Down). Apple's Virtualization.framework is the only tool that personalizes the restore for a machine id and writes `aux.img`. A Linux replacement is now wired as `snapintosh install --ipsw F --aux F --ecid N --disk F` (the restore host in `lib/install/`), but that path has unit tests only; the Mac-free restore was proven in the lab, not by this CLI yet. No other Apple-side step is left: AVPBooter is gone from `fetch`, `make-disk` and `run`.
+You no longer need one to install. `snapintosh install --ipsw F --ecid N --disk F` restores the IPSW on Linux, and when `--aux` is missing it writes `aux.img` itself (`lib/install/mkaux.py`): NVRAM and the ean storage, with the bundle's SFR manifest. The live check on 2026-12-03 reached `Status 0` and `AMRError 0` with a generated aux, no Mac. Firstboot then takes a KDK and a LocalPolicy template as files; no Mac session is involved.
+
+The Mac route still exists and is unchanged: `vzinstall install` restores the IPSW (296 s on an M3 Max), click through Setup Assistant by hand (about 3 minutes: account `snap`, automatic login, Shut Down), and import the result. No other Apple-side step is left: AVPBooter is gone from `fetch`, `make-disk` and `run`.
 
 ### Guest builds
 

@@ -1,16 +1,14 @@
 # Blockers for a pure-Linux user
 
-Ranked by how hard they stop someone who has an x86 Linux box and no Mac. Item 1 still stops a user outright, items 2, 4 and 5 are solved and item 3 is partly solved.
+Ranked by how hard they stop someone who has an x86 Linux box and no Mac. Items 1, 2, 4 and 5 are solved and item 3 is partly solved.
 
-## 1. The installed disk can only be made on a Mac (Mac-only, REMAINS)
+## 1. The installed disk can be made without a Mac (SOLVED: the restore host and a generated aux)
 
-The installed disk (`disk.img`, `aux.img`, `machineid.bin`, `hardwaremodel.bin`) comes from `vzinstall` (`mac/vzinstall.swift`), which restores the IPSW into a raw disk with Apple's Virtualization.framework (296 s on an M3 Max). `aux.img` carries an apticket that is personalized to the machine's ECID, and only Virtualization.framework produces it. We know no Linux replacement. Nothing in `snapintosh make-disk` can hide this: the CLI prints the Mac steps (`make-disk mac-steps [--build B]`) and imports the result. Ambrosia boots an installed system only, so it does not remove this step.
+`snapintosh install` restores the IPSW into a raw disk on Linux through Ambrosia's restore mode and `restored` (`lib/install/`), and `snapintosh firstboot` installs the account and autologin offline. The aux image, which `vzinstall` used to write, is generated when it is missing: `lib/install/mkaux.py` writes Virtualization.framework's 16 KiB header, NVRAM's two banks (policy nonces, boot-volume, `boot-args`) and the ean storage holding the restore bundle's SFR manifest as `aptk`. Nothing in it is an Apple file. The live check on 2026-12-03 restored macOS 27.2.1 (26B131) from a generated aux and reached `Status 0` with no Mac involved.
 
-Also needed on the Mac, by hand: the Setup Assistant (account `snap`, no Apple Account, automatic login, then Shut Down), about 3 minutes in a window. In total one Mac session of about 15 minutes plus the download. It is now the only Apple-side step left in the chain.
+What a Mac is still good for: the optional `vzinstall` route (`make-disk mac-steps`). Legal side is unchanged: Apple's macOS license allows macOS VMs on Apple hardware only, and the Linux run is not on Apple hardware.
 
-Legal side: Apple's macOS license allows macOS VMs on Apple hardware only. The Mac step is on Apple hardware, the Linux run is not.
-
-Would unblock: an IPSW restore and personalization implemented on Linux for the `vma2macosap` board (idevicerestore-style signing request for a virtual ECID). A study of it found: Stela (tylertms/Stela, GPL-2.0) already installs macOS on a PC with no Mac, for another machine identity, and Ambrosia has a restore boot mode, but nobody has put the pieces together for `vmapple`. A distributable pre-installed image is not possible: it is Apple's software.
+Firstboot still takes two files, neither of which needs a Mac session to fetch: the KDK (Apple's public Kernel Debug Kit download, for `AppleVPBootPolicy.kext`) and a LocalPolicy template (a golden `LocalPolicy` img4 for the same build, from any existing install).
 
 ## 2. AVPBooter.vmapple2.bin (SOLVED by Ambrosia)
 
@@ -45,7 +43,7 @@ The QEMU fork is the series in `patches/qemu/` on upstream QEMU v11.1.0 (a build
 
 `make-disk golden [BASE-DISK]` builds it from the installed disk and needs no Mac and no manual step. Phase 1 is a single-user boot under Ambrosia on a serial socket (65 s): ed25519 root key and the sshd LaunchDaemon (`persist-sshd.py`), `ProcessType Interactive` on that job, the `timed` fix, and an autologin fallback that only acts when the install has none. Phase 2 is one normal boot over ssh: the quiet profile (`apply-quiet.sh`, `backgroundtaskmanagementd` and `kernelmanagerd` kept) and a clean shutdown. The result is `golden/root-quiet.qcow2` on `golden/root-sshd.qcow2` on the base disk, which is opened read only. The Ambrosia policy keys (`internal-use-only-unit`, `lp-sip0`) are not stored in the golden: the config bundle carries them on every boot.
 
-What still needs a user: only the Mac step (item 1) and, in it, the Setup Assistant with automatic login. `make-disk adopt-golden` stays for anyone who already has a golden. The labels of the quiet profile were found on 26A428; on 26B131 diff `launchctl print-disabled system` first.
+What still needs a user: nothing Apple-side. `make-disk adopt-golden` stays for anyone who already has a golden. The labels of the quiet profile were found on 26A428; on 26B131 diff `launchctl print-disabled system` first.
 
 Not done: editing the APFS volume offline from Linux. The only candidate, the out-of-tree linux-apfs-rw module, is not in the host kernel (the VM runs a cloud kernel without it) and it is experimental for writes, so the single-user boot stays. The guest does not power off by itself after phase 2 (QEMU has to be told to quit, which the CLI does after a 90 s grace period).
 
