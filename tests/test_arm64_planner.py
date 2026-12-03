@@ -119,7 +119,8 @@ def test_the_image_fetch_gets_its_urls_as_arguments_and_checks_the_checksum():
     step = by_title(build_arm64_plan(cfg()), "Fetch the Debian 13 cloud image")
     assert step.argv[:3] == ["bash", "-c", step.argv[2]] and step.argv[3] == "_"
     assert step.argv[4:] == [DEBIAN_IMAGE_URL, DEBIAN_SUMS_URL, f"{IMAGE_DIR}/debian-13-genericcloud-amd64.qcow2"]
-    assert "sha512sum -c" in step.argv[2] and DEBIAN_IMAGE_URL not in step.argv[2]
+    assert "sha512 -c" in step.argv[2] and "shasum -a 512" in step.argv[2]
+    assert DEBIAN_IMAGE_URL not in step.argv[2]
 
 
 def test_the_snippet_check_names_the_storage_as_an_argument():
@@ -158,6 +159,16 @@ def test_the_install_inputs_become_arguments_and_the_script_stays_bash():
     assert ("snapintosh install --ipsw /var/lib/ipsw/a.ipsw --aux /var/lib/vm/aux.img "
             "--disk /var/lib/vm/install.raw --ecid 4533301000242790675 --tss || rc=$?") in script
     assert "snapintosh install --tss || rc=$?" in render_setup_script(cfg())
+    check = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
+    assert check.returncode == 0, check.stderr
+
+
+def test_the_setup_script_ends_in_a_named_state_when_there_is_no_ipsw_or_install_fails():
+    import subprocess
+    script = render_setup_script(cfg())
+    assert 'snapintosh/dl"/*.ipsw' in script
+    assert 'say install-pending' in script
+    assert 'say "failed: snapintosh install exited $rc"' in script
     check = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
     assert check.returncode == 0, check.stderr
 

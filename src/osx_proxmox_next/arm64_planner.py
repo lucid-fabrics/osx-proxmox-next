@@ -29,10 +29,11 @@ _SNIPPET_STORAGE = "local"
 _FETCH_IMAGE = """\
 set -euo pipefail
 url=$1; sums=$2; dest=$3; name=$(basename "$url")
+sha512() { if command -v sha512sum >/dev/null 2>&1; then sha512sum "$@"; else shasum -a 512 "$@"; fi; }
 want=$(curl -fsSL --retry 3 "$sums" | awk -v n="$name" '$2 == n { print $1 }')
 [ -n "$want" ] || { echo "no checksum for $name in $sums" >&2; exit 1; }
 # "latest" moves: a cached image that no longer matches the published checksum is replaced, never used
-if [ -s "$dest" ] && ! echo "$want  $dest" | sha512sum -c --status -; then
+if [ -s "$dest" ] && ! echo "$want  $dest" | sha512 -c --status -; then
   echo "the cached $name is out of date, downloading it again"
   rm -f "$dest"
 fi
@@ -41,7 +42,7 @@ if [ ! -s "$dest" ]; then
   curl -fL --retry 3 -o "$dest.part" "$url"
   mv "$dest.part" "$dest"
 fi
-echo "$want  $dest" | sha512sum -c -
+echo "$want  $dest" | sha512 -c -
 """
 
 _CHECK_TAG = """\

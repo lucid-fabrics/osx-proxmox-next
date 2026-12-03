@@ -192,26 +192,31 @@ if [ -z "$firstboot_ipsw" ] && ! compgen -G "$snap_home/dl/*.ipsw" >/dev/null; t
 fi
 
 say installing-macos
-# The restore is the long step: give it the runner's threads (12 at most), not a fixed 12 that oversubscribes a small VM.
-install_cpus=$(nproc 2>/dev/null || echo 12)
-[ "$install_cpus" -ge 2 ] || install_cpus=2
-[ "$install_cpus" -le 12 ] || install_cpus=12
-rc=0
-as_user env RAM=6G CPUS=$install_cpus BUNDLE="$restore_bundle" RAMDISK="$restore_ramdisk" AMBROSIA="$restore_ambrosia" \
-  {snap} install{install_args}{cache_arg} || rc=$?
-case $rc in
-  0|3) ;;
-  *) exit "$rc" ;;
-esac
-if [ -n "$firstboot_kdk" ]; then
-  say firstboot
-  as_user {snap} firstboot{firstboot_args}
-  say ready
-  # firstboot left its desktop QEMU running on a qcow2 overlay; stop it before the reboot so the disk is quiet
-  as_user 'pkill -x qemu-system-aar || true'
-  sync
+if [ -z "$firstboot_ipsw" ] && ! as_user 'ls "$HOME/.local/share/snapintosh/dl"/*.ipsw >/dev/null 2>&1'; then
+  say install-pending
 else
-  say installed
+  # The restore is the long step: give it the runner's threads (12 at most), not a fixed 12 that oversubscribes a small VM.
+  install_cpus=$(nproc 2>/dev/null || echo 12)
+  [ "$install_cpus" -ge 2 ] || install_cpus=2
+  [ "$install_cpus" -le 12 ] || install_cpus=12
+  rc=0
+  as_user env RAM=6G CPUS=$install_cpus BUNDLE="$restore_bundle" RAMDISK="$restore_ramdisk" AMBROSIA="$restore_ambrosia" \
+    {snap} install{install_args}{cache_arg} || rc=$?
+  case $rc in
+    0) ;;
+    3) say install-pending ;;
+    *) say "failed: snapintosh install exited $rc"; exit "$rc" ;;
+  esac
+  if [ -n "$firstboot_kdk" ]; then
+    say firstboot
+    as_user {snap} firstboot{firstboot_args}
+    say ready
+    # firstboot left its desktop QEMU running on a qcow2 overlay; stop it before the reboot so the disk is quiet
+    as_user 'pkill -x qemu-system-aar || true'
+    sync
+  else
+    say installed
+  fi
 fi
 
 # The cloud kernel has no bochs DRM: no /dev/dri and no framebuffer, so the console viewer cannot reach the VM's VGA.
