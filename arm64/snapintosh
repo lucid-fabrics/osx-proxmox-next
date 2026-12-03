@@ -37,6 +37,9 @@ BUILD=$HOME_DIR/build
 DL=$HOME_DIR/dl
 VM=$HOME_DIR/vm
 PCACHE_DIR=$HOME_DIR/pcache
+# max advertises SVE and SME, which Apple hardware (and this guest) does not have; macOS then picks SVE code paths that
+# TCG emulates through slow helpers. On the lab runner turning both off cut the guest boot from 93 s to 55-60 s to ssh.
+GUEST_CPU=${SNAP_CPU:-max,sve=off,sme=off}
 SNAPS=${SNAPS:-$HOME_DIR/snaps}
 RUNS=$HOME_DIR/runs
 KNOWN_HOSTS=$HOME_DIR/known_hosts   # the guest's ssh host key, pinned on first use (accept-new); removed when a new golden is made
@@ -1604,7 +1607,7 @@ make_disk_golden() { # [BASE-DISK] [--no-quiet] [--user U] [--password-file F]: 
   timeout -k 10 1800 python3 -I "$LIB/pdeath.py" "$q" -accel tcg,tb-size=2047 \
     -machine "vmapple,uuid=$(ecid),memory-backend=ram0,ambrosia=on" \
     -bios "$PREFIX/$AMB_DIR_REL/ambrosia.bin" -device "loader,file=$g/tmp/single.cpio,addr=0x120000000,force-raw=on" \
-    -cpu max -smp 4 -m 8G \
+    -cpu "$GUEST_CPU" -smp 4 -m 8G \
     -object "memory-backend-file,id=ram0,size=8G,mem-path=$(cat "$g/tmp/memfd.path"),share=on,align=2M" \
     -display none -monitor none -parallel none \
     -serial "unix:$sock,server=on,wait=off" -qmp "unix:$g/tmp/qmp.sock,server=on,wait=off" \
@@ -1906,7 +1909,7 @@ launch() {
   fi
   local -a cmd=("$Q" -accel "tcg,tb-size=2047$pcache"
     -machine "$machine"
-    -cpu max -smp "$CPUS" -m "$RAM"
+    -cpu "$GUEST_CPU" -smp "$CPUS" -m "$RAM"
     -object "$ramobj"
     -display none -monitor none -parallel none)
   if [ -n "$VNC" ]; then

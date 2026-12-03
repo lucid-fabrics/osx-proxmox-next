@@ -32,6 +32,8 @@ BUNDLE=${BUNDLE:-$BUNDLE_DIR/restore.cpio}
 RAMDISK=${RAMDISK:-$BUNDLE_DIR/restore-ramdisk.im4p}
 AMBROSIA=${AMBROSIA:-$BUNDLE_DIR/ambrosia-r4.bin}
 RAM=${RAM:-8G}
+# max advertises SVE and SME that the restore guest never needs; TCG runs those code paths through slow helpers
+CPU=${SNAP_CPU:-max,sve=off,sme=off}
 
 [ -n "$AUX" ] || { echo "run-restore.sh: AUX is not set" >&2; exit 2; }
 [ -n "$DISK" ] || { echo "run-restore.sh: DISK is not set" >&2; exit 2; }
@@ -39,7 +41,7 @@ case $ECID in ''|*[!0-9]*) echo "run-restore.sh: ECID must be decimal digits" >&
 
 cmd=("$QEMU" -accel "tcg,tb-size=2047"
   -machine "vmapple,uuid=$ECID,memory-backend=ram0,ambrosia=on${RND:+,rnd=$RND}"
-  -cpu max -smp "$CPUS" -m "$RAM"
+  -cpu "$CPU" -smp "$CPUS" -m "$RAM"
   -object "memory-backend-memfd,id=ram0,size=$RAM,share=on"
   -display none -monitor none -parallel none
   -serial "file:$R/serial.log" -qmp "unix:$R/qmp.sock,server=on,wait=off"
