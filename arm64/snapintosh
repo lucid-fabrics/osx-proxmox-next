@@ -1742,7 +1742,12 @@ make_disk_quiet() {
 }
 
 # ---------------------------------------------------------------- run / snapshot / resume
-CPUS=12; RAM=8G; FW=${SNAPINTOSH_FW:-ambrosia}; GPU=auto; ICD=""; MESA=""; VNC=""; VNC_INSECURE=0; SSHPORT=$SSH_PORT_DEFAULT; SECS=3600
+# vCPUs follow the host's threads (TCG runs one thread per vCPU), 12 at most: the bench keeps vCPUs at or
+# below host threads, and a fixed 12 oversubscribes a 6 or 8 thread host.
+CPUS=$(nproc 2>/dev/null || echo 12)
+[ "$CPUS" -ge 2 ] || CPUS=2
+[ "$CPUS" -le 12 ] || CPUS=12
+RAM=8G; FW=${SNAPINTOSH_FW:-ambrosia}; GPU=auto; ICD=""; MESA=""; VNC=""; VNC_INSECURE=0; SSHPORT=$SSH_PORT_DEFAULT; SECS=3600
 LAUNCH_RC=0   # launch always returns 0 (it runs with its own error handling); its verdict is here and the callers act on it
 PCMODE=rw; USE_PCACHE=1
 MODE=cold; SNAPNAME=""; SAVE_APP=""; SAVE_OPEN_URL=""
@@ -1861,7 +1866,12 @@ launch() {
   # Default settings: IOFence patch on (any-build matcher, refuses unknown builds), DSB skips (P80_BC, P85_BC) and the
   # early pack open on resume (P82_PCOPEN) are on inside the binary and need no variable
   export SNAP_IOFENCE_PATCH=${SNAP_IOFENCE_PATCH:-1}
-  export LP_NUM_THREADS=${LP_NUM_THREADS:-8} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
+  # render threads: never more than the host's threads (8 at most), so lavapipe does not compete with TCG for cores
+  local lp_threads
+  lp_threads=$(nproc 2>/dev/null || echo 8)
+  [ "$lp_threads" -ge 2 ] || lp_threads=2
+  [ "$lp_threads" -le 8 ] || lp_threads=8
+  export LP_NUM_THREADS=${LP_NUM_THREADS:-$lp_threads} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
   if [ "$gpu" = 1 ]; then
     export VK_ICD_FILENAMES=${gpu_sel#* }
   else

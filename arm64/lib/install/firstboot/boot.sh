@@ -18,10 +18,16 @@ QIMG=${QIMG:-$(dirname "$QEMU")/qemu-img}
 QNBD=${QNBD:-$(dirname "$QEMU")/qemu-nbd}
 AMBROSIA=${AMBROSIA:-$PREFIX/share/snapintosh/ambrosia/ambrosia.bin}
 ECID=${ECID:?ECID is not set}; DISK=${DISK:?DISK is not set}; AUX=${AUX:?AUX is not set}
-RAM=${RAM:-6G}; CPUS=${CPUS:-8}; PORT=${PORT:-2222}; VNC_PORT=${VNC_PORT:-5900}
+# Default vCPUs and render threads follow the host's threads: TCG runs one thread per vCPU, so the guest
+# oversubscribes a host with fewer threads and leaves a larger one idle. 12 is the most the golden was benched with.
+HOST_THREADS=$(nproc 2>/dev/null || echo 8)
+[ "$HOST_THREADS" -ge 2 ] || HOST_THREADS=2
+if [ "${CPUS:-}" = "" ]; then CPUS=$HOST_THREADS; [ "$CPUS" -le 12 ] || CPUS=12; fi
+LP_THREADS=$HOST_THREADS; [ "$LP_THREADS" -le 8 ] || LP_THREADS=8
+RAM=${RAM:-6G}; PORT=${PORT:-2222}; VNC_PORT=${VNC_PORT:-5900}
 PATCH_FIND=${PATCH_FIND:?PATCH_FIND is not set}; PATCH_REPL=${PATCH_REPL:?PATCH_REPL is not set}
 export SNAP_IOFENCE_PATCH=${SNAP_IOFENCE_PATCH:-1}
-export LP_NUM_THREADS=${LP_NUM_THREADS:-8} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
+export LP_NUM_THREADS=${LP_NUM_THREADS:-$LP_THREADS} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
 MESA=${SNAPINTOSH_MESA:-$SNAP_HOME/mesa}
 for f in "$MESA"/share/vulkan/icd.d/lvp_icd*.json; do
   [ -f "$f" ] && { export VK_ICD_FILENAMES=$f; export LD_LIBRARY_PATH="$MESA/lib/x86_64-linux-gnu:$MESA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; break; }

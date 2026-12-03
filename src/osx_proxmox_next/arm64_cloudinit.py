@@ -192,8 +192,12 @@ if [ -z "$firstboot_ipsw" ] && ! compgen -G "$snap_home/dl/*.ipsw" >/dev/null; t
 fi
 
 say installing-macos
+# The restore is the long step: give it the runner's threads (12 at most), not a fixed 12 that oversubscribes a small VM.
+install_cpus=$(nproc 2>/dev/null || echo 12)
+[ "$install_cpus" -ge 2 ] || install_cpus=2
+[ "$install_cpus" -le 12 ] || install_cpus=12
 rc=0
-as_user env RAM=6G CPUS=12 BUNDLE="$restore_bundle" RAMDISK="$restore_ramdisk" AMBROSIA="$restore_ambrosia" \
+as_user env RAM=6G CPUS=$install_cpus BUNDLE="$restore_bundle" RAMDISK="$restore_ramdisk" AMBROSIA="$restore_ambrosia" \
   {snap} install{install_args}{cache_arg} || rc=$?
 case $rc in
   0|3) ;;

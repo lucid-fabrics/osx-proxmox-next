@@ -174,6 +174,14 @@ else
   say "desktop only: reusing the firstboot ssh state at $SSH_STATE"
 fi
 
+# Guest vCPUs: the host's threads by default, 12 at most (the most the golden was benched with).
+# TCG runs one thread per vCPU, so a fixed count oversubscribes small hosts and idles large ones.
+if [ -z "${FIRSTBOOT_CPUS:-}" ]; then
+  FIRSTBOOT_CPUS=$(nproc 2>/dev/null || echo 8)
+  [ "$FIRSTBOOT_CPUS" -ge 2 ] || FIRSTBOOT_CPUS=2
+  [ "$FIRSTBOOT_CPUS" -le 12 ] || FIRSTBOOT_CPUS=12
+fi
+
 say "normal desktop boot (bound ${SECS}s)"
 values "$DISK" "$AUX_EFF" "$WORK/desktop/preboot" "$WORK/desktop/values.sh"
 policy "$WORK/desktop/policy.img4" "$TEMPLATE"
@@ -235,6 +243,18 @@ for _ in $(seq 1 12); do
   sleep 5
 done
 [ "$frame_ok" = 1 ] || fail "the captured frame is black"
+# The quiet profile the Linux golden applies, so an install that stops at firstboot gets the same guest
+# (144 launchd labels off: measured drag +23 %, idle 5.3 -> 2.1 cores). Persistent from the next cold boot.
+if [ "$DESKTOP_ONLY" = 0 ] && [ "$up" = 1 ]; then
+  say "applying the quiet guest profile"
+  if scp -q -P "$SSH_PORT" -i "$WORK/ssh-state/id_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+       "$LIB/guest/apply-quiet.sh" "root@127.0.0.1:/tmp/apply-quiet.sh" \
+     && ssh_root "LABUSER=$GUEST_USER sh /tmp/apply-quiet.sh 2>&1 | tail -2"; then
+    say "quiet profile applied"
+  else
+    say "warning: could not apply the quiet profile"
+  fi
+fi
 if [ "$DESKTOP_ONLY" = 1 ]; then
   say "desktop ready; VNC on 127.0.0.1:$VNC_PORT, no password (loopback only)"
   say "waiting for the guest to exit (systemd restarts this and the console)"
