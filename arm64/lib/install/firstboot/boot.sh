@@ -23,6 +23,9 @@ ECID=${ECID:?ECID is not set}; DISK=${DISK:?DISK is not set}; AUX=${AUX:?AUX is 
 HOST_THREADS=$(nproc 2>/dev/null || echo 8)
 [ "$HOST_THREADS" -ge 2 ] || HOST_THREADS=2
 if [ "${CPUS:-}" = "" ]; then CPUS=$HOST_THREADS; [ "$CPUS" -le 12 ] || CPUS=12; fi
+# max advertises SVE and SME, which no Apple machine in this flow has, so macOS dispatches to SVE code paths that TCG
+# runs through slow helpers: on the 13980HX lab runner, removing both took the guest boot from 93 s to 55-60 s to ssh.
+CPU=${SNAP_CPU:-max,sve=off,sme=off}
 LP_THREADS=$HOST_THREADS; [ "$LP_THREADS" -le 8 ] || LP_THREADS=8
 RAM=${RAM:-6G}; PORT=${PORT:-2222}; VNC_PORT=${VNC_PORT:-5900}
 PATCH_FIND=${PATCH_FIND:?PATCH_FIND is not set}; PATCH_REPL=${PATCH_REPL:?PATCH_REPL is not set}
@@ -72,7 +75,7 @@ cmd=("$QEMU" -accel "tcg,tb-size=2047"
   -machine "vmapple,uuid=$ECID,memory-backend=ram0,ambrosia=on$RNDM"
   -bios "$AMBROSIA"
   -device "loader,file=$W/bundle.cpio,addr=0x120000000,force-raw=on"
-  -cpu max -smp "$CPUS" -m "$RAM"
+  -cpu "$CPU" -smp "$CPUS" -m "$RAM"
   -display none -monitor none -parallel none)
 if [ "$MODE" = single ]; then
   if [ "${SINGLE_MEMFD:-0}" = 1 ]; then
@@ -121,7 +124,7 @@ if [ "$MODE" = desktop ]; then
   cmd=("$QEMU" -accel "tcg,tb-size=2047"
     -machine "vmapple,uuid=$ECID,memory-backend=ram0,ambrosia=on$RNDM"
     -bios "$AMBROSIA" -device "loader,file=$W/bundle.cpio,addr=0x120000000,force-raw=on"
-    -cpu max -smp "$CPUS" -m "$RAM"
+    -cpu "$CPU" -smp "$CPUS" -m "$RAM"
     -object "memory-backend-file,id=ram0,size=$RAM,mem-path=$(cat "$W/memfd.path"),share=on,align=2M"
     -display none -monitor none -parallel none
     -serial "file:$W/serial.log" -qmp "unix:$W/qmp.sock,server=on,wait=off"

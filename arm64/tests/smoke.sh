@@ -76,7 +76,7 @@ mkdir -p "$T/home/vm/golden"; : > "$T/home/vm/golden/root-sshd.qcow2"
 t dry-run bash -c "'$S' run --gpu 0 --dry-run"
 "$S" run --gpu 0 --dry-run > "$T/dry" 2>&1
 for needle in 'fw=ambrosia' 'tb-size=2047' 'pcache-mode=rw' 'ambrosia=on' 'ambrosia.bin' 'addr=0x120000000' 'force-raw=on' 'config.cpio' \
-  'SNAP_IOFENCE_PATCH=1' 'align=2M' 'M2V_INPLACE_RT=1' 'LP_NUM_THREADS=8' 'cpu max' 'smp 12' 'romfile='; do
+  'SNAP_IOFENCE_PATCH=1' 'align=2M' 'M2V_INPLACE_RT=1' 'LP_NUM_THREADS=8' 'cpu max,sve=off,sme=off' 'smp 12' 'romfile='; do
   t "dry-run has $needle" grep -q -- "$needle" "$T/dry"
 done
 for needle in 'csr-config' 'xnu-boot-args' 'internal-use-only-unit' 'AVPBooter'; do
