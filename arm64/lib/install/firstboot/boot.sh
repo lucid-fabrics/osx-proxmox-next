@@ -2,7 +2,8 @@
 # Boot the restored macOS disk for the firstboot flow.
 #
 # usage: boot.sh WORK POLICY [SECS]      (MODE=single|desktop, 0 SECS means no timeout)
-# env: ECID, DISK, AUX, QEMU, QIMG, QNBD, AMBROSIA, PATCH_FIND, PATCH_REPL, RAM, CPUS, PORT, VNC_PORT
+# env: ECID, DISK, AUX, QEMU, QIMG, QNBD, AMBROSIA, PATCH_FIND, PATCH_REPL, RAM, CPUS, PORT, VNC_PORT,
+#      SNAP_PCACHE_DIR (empty turns the translation cache off), SNAP_PCMODE (rw or ro)
 #
 # single:  raw disk over the single-user serial console, RAM backend ram (or memfd when SINGLE_MEMFD=1).
 # desktop: qcow2 overlay served over NBD, memfd RAM, local-policy.img4 and KeepAppleGfx. MODE=desktop leaves QEMU
@@ -28,6 +29,22 @@ if [ "${CPUS:-}" = "" ]; then CPUS=$HOST_THREADS; [ "$CPUS" -le 12 ] || CPUS=12;
 CPU=${SNAP_CPU:-max,sve=off,sme=off}
 LP_THREADS=$HOST_THREADS; [ "$LP_THREADS" -le 8 ] || LP_THREADS=8
 RAM=${RAM:-6G}; PORT=${PORT:-2222}; VNC_PORT=${VNC_PORT:-5900}
+# Translation cache: a pack of translated blocks keyed to the QEMU binary. Warm boots are faster (88 s to the
+# desktop against 92 s uncached on the lab runner), but a read-write open checks the whole pack before the first
+# translation and cost 10 s at 2.3 GiB and 27 s at 2.45 GiB in that test, against about 0.5 s read-only. So
+# write the pack only while none exists and read it after; SNAP_PCACHE_DIR= turns the cache off, SNAP_PCMODE
+# overrides the pick (a pack from another QEMU binary is ignored until one boot with rw rewrites it).
+PCACHE=${SNAP_PCACHE_DIR-$SNAP_HOME/pcache}
+if [ -z "$PCACHE" ]; then
+  PCMODE=""
+elif [ -n "${SNAP_PCMODE:-}" ]; then
+  PCMODE=$SNAP_PCMODE
+elif ls "$PCACHE"/*.pack >/dev/null 2>&1; then
+  PCMODE=ro
+else
+  PCMODE=rw
+fi
+[ -z "$PCACHE" ] || mkdir -p "$PCACHE"
 PATCH_FIND=${PATCH_FIND:?PATCH_FIND is not set}; PATCH_REPL=${PATCH_REPL:?PATCH_REPL is not set}
 export SNAP_IOFENCE_PATCH=${SNAP_IOFENCE_PATCH:-1}
 export LP_NUM_THREADS=${LP_NUM_THREADS:-$LP_THREADS} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
@@ -71,7 +88,7 @@ fi
 echo "mode=$MODE qemu=$QEMU ram=$RAM cpus=$CPUS rnd='${RNDM}'" > "$W/boot.log"
 rm -f "$W/serial.sock" "$W/qmp.sock" "$W/serial.log" "$W/nbd.sock" "$W/memfd.path"
 date +%s.%N > "$W/start"
-cmd=("$QEMU" -accel "tcg,tb-size=2047"
+cmd=("$QEMU" -accel "tcg,tb-size=2047${PCACHE:+,pcache=$PCACHE,pcache-mode=$PCMODE}"
   -machine "vmapple,uuid=$ECID,memory-backend=ram0,ambrosia=on$RNDM"
   -bios "$AMBROSIA"
   -device "loader,file=$W/bundle.cpio,addr=0x120000000,force-raw=on"
@@ -121,7 +138,7 @@ if [ "$MODE" = desktop ]; then
   # the disk is served over NBD and the RAM is a memfd: replace the raw root drive with the NBD drive
   cmd=("${cmd[@]:0:${#cmd[@]}}")
   # build the final argv explicitly for clarity: drop the raw root file entries and use the NBD entries
-  cmd=("$QEMU" -accel "tcg,tb-size=2047"
+  cmd=("$QEMU" -accel "tcg,tb-size=2047${PCACHE:+,pcache=$PCACHE,pcache-mode=$PCMODE}"
     -machine "vmapple,uuid=$ECID,memory-backend=ram0,ambrosia=on$RNDM"
     -bios "$AMBROSIA" -device "loader,file=$W/bundle.cpio,addr=0x120000000,force-raw=on"
     -cpu "$CPU" -smp "$CPUS" -m "$RAM"
@@ -151,5 +168,12 @@ else
   timeout "$SECS" "${cmd[@]}" >"$W/qemu.out" 2>&1 &
 fi
 echo $! > "$W/qemu.pid"
+# The RAM memfd is held for the life of this QEMU. A holder left behind keeps the whole guest RAM alive for
+# MEMFD_HOLD seconds (86400 here), and back-to-back boots then run the host out of memory: stop it with the QEMU
+# it serves. Single-user mode without SINGLE_MEMFD has no holder.
+if [ -n "${memfd_pid:-}" ]; then
+  qemu_pid=$(cat "$W/qemu.pid")
+  ( while kill -0 "$qemu_pid" 2>/dev/null; do sleep 5; done; kill "$memfd_pid" 2>/dev/null ) &
+fi
 for _ in $(seq 1 240); do [ -S "$W/qmp.sock" ] && break; sleep 0.5; done
 echo "pid $(cat "$W/qemu.pid") qmp $W/qmp.sock serial $W/serial.sock nbd $W/nbd.sock"

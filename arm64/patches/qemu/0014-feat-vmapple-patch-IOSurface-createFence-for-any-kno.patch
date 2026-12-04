@@ -10,15 +10,17 @@ finds createIOFence by shape (word 2 and the masked BL distance),
 validates the decoded constants and requires the SHA-256 of the 64 KiB
 kext text to be a row of a small per-build table (26A428, 26B131).
 Unknown shapes are refused and logged with the values for a new row.
-Rescans when the kext text is in RAM twice.
+Rescans when the kext text is in RAM twice. The scan looks at
+the low 256 MiB first, where the boot kernel collection lands, and
+walks the rest of RAM only when it is not there.
 ---
- hw/vmapple/iofence-match.c         | 341 +++++++++++++++++++++++++++++
+ hw/vmapple/iofence-match.c         | 354 +++++++++++++++++++++++++++++++
  hw/vmapple/iofence-match.h         |  56 +++++
  hw/vmapple/iofence-patch.c         | 183 ++++++++++++++++
  hw/vmapple/meson.build             |   2 +-
  hw/vmapple/vmapple.c               |   2 +
  include/hw/vmapple/iofence-patch.h |  14 ++
- 6 files changed, 597 insertions(+), 1 deletion(-)
+ 6 files changed, 610 insertions(+), 1 deletion(-)
  create mode 100644 hw/vmapple/iofence-match.c
  create mode 100644 hw/vmapple/iofence-match.h
  create mode 100644 hw/vmapple/iofence-patch.c
@@ -26,10 +28,10 @@ Rescans when the kext text is in RAM twice.
 
 diff --git a/hw/vmapple/iofence-match.c b/hw/vmapple/iofence-match.c
 new file mode 100644
-index 0000000000..b918f43a63
+index 0000000000..4288fc64f2d128edf88b1267690c3911153827e0
 --- /dev/null
 +++ b/hw/vmapple/iofence-match.c
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,354 @@
 +/*
 + * P79 matcher (R6b), see iofence-match.h.
 + *
@@ -67,6 +69,8 @@ index 0000000000..b918f43a63
 +#endif
 +
 +#define P79_RET0_MAX    0x40000
++/* the boot kernel collection sits in the low 256 MiB of guest RAM */
++#define P79_LO_WIN      (256u << 20)
 +
 +static const P79Row p79_table[] = {
 +    {   /* 27.0 */
@@ -203,7 +207,7 @@ index 0000000000..b918f43a63
 +
 +void p79_match(const uint8_t *ram, uint64_t size, P79Match *m)
 +{
-+    uint64_t nf = 0, nc = 0, f1 = 0, f2 = 0, c1 = 0, c2 = 0, off;
++    uint64_t nf = 0, nc = 0, f1 = 0, f2 = 0, c1 = 0, c2 = 0, off, lim;
 +    uint32_t imm = 0, imm2 = 0;
 +    static const uint8_t head[8] = {            /* bti c ; cbz x1, +0x18 */
 +        0x5f, 0x24, 0x03, 0xd5, 0xc1, 0x00, 0x00, 0xb4 };
@@ -219,41 +223,52 @@ index 0000000000..b918f43a63
 +        c7b[4 * i + 3] = p79_c7[i] >> 24;
 +    }
 +
-+    /* createIOFence sites: the masked 9-word shape */
-+    for (off = 0; off + 36 <= size; ) {
-+        const uint8_t *h = memmem(ram + off, size - off, head, sizeof(head));
-+        uint64_t at;
-+        if (!h) {
-+            break;
-+        }
-+        at = h - ram;
-+        off = at + 4;
-+        if ((at & 3) == 0 && at + 36 <= size && p79_shape_ok(ram + at, &imm2)) {
-+            if (nf == 0) {
-+                f1 = at;
-+                imm = imm2;
-+            } else if (nf == 1) {
-+                f2 = at;
++    /*
++     * The boot kernel collection (and the kexts in it) lives in the low
++     * 256 MiB of guest RAM, so scan that window first and walk the rest only
++     * when nothing turns up there. A full pass over 8 GiB costs seconds of
++     * one core every 5 s; the window pass costs a fraction of that.
++     */
++    lim = size < P79_LO_WIN ? size : P79_LO_WIN;
++    for (int win = 0; win < 2 && (nf == 0 || nc == 0); win++) {
++        uint64_t lo = win ? lim : 0, hi = win ? size : lim;
++
++        /* createIOFence sites: the masked 9-word shape */
++        for (off = lo; off + 36 <= hi; ) {
++            const uint8_t *h = memmem(ram + off, hi - off, head, sizeof(head));
++            uint64_t at;
++            if (!h) {
++                break;
 +            }
-+            nf++;
-+        }
-+    }
-+    /* createFence(7) prologues, fixed */
-+    for (off = 0; off + sizeof(c7b) <= size; ) {
-+        const uint8_t *h = memmem(ram + off, size - off, c7b, sizeof(c7b));
-+        uint64_t at;
-+        if (!h) {
-+            break;
-+        }
-+        at = h - ram;
-+        off = at + 4;
-+        if ((at & 3) == 0) {
-+            if (nc == 0) {
-+                c1 = at;
-+            } else if (nc == 1) {
-+                c2 = at;
++            at = h - ram;
++            off = at + 4;
++            if ((at & 3) == 0 && at + 36 <= hi && p79_shape_ok(ram + at, &imm2)) {
++                if (nf == 0) {
++                    f1 = at;
++                    imm = imm2;
++                } else if (nf == 1) {
++                    f2 = at;
++                }
++                nf++;
 +            }
-+            nc++;
++        }
++        /* createFence(7) prologues, fixed */
++        for (off = lo; off + sizeof(c7b) <= hi; ) {
++            const uint8_t *h = memmem(ram + off, hi - off, c7b, sizeof(c7b));
++            uint64_t at;
++            if (!h) {
++                break;
++            }
++            at = h - ram;
++            off = at + 4;
++            if ((at & 3) == 0) {
++                if (nc == 0) {
++                    c1 = at;
++                } else if (nc == 1) {
++                    c2 = at;
++                }
++                nc++;
++            }
 +        }
 +    }
 +    if (nf == 0 || nc == 0) {
