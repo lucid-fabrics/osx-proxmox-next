@@ -1,0 +1,32 @@
+From 159480904e3b32fb7197507c26967d6fe77785db Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimhanna@gmail.com>
+Date: Fri, 4 Dec 2026 16:25:00 -0500
+Subject: [PATCH] perf(tcg): keep the jump cache page block at 64 entries
+
+The block of jump cache slots that one page maps into is
+TB_JMP_CACHE_BITS / 2 bits wide, so the growth of the cache from 4096
+to 65536 entries (patch 0025) took it from 64 slots to 256.  Every
+flush by page clears one such block, and a slot is 16 bytes, so the
+same flush now writes 4 KiB of the cache instead of 1 KiB.
+
+Fix the block at 64 entries, the size the cache was tuned with.  The
+hash still maps every address of a page into the same block: only the
+low bits pick a slot inside it, and the block index comes from the page
+number.
+---
+ accel/tcg/tb-hash.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/accel/tcg/tb-hash.h b/accel/tcg/tb-hash.h
+--- a/accel/tcg/tb-hash.h
++++ b/accel/tcg/tb-hash.h
+@@ -31,7 +31,7 @@
+ /* Only the bottom TB_JMP_PAGE_BITS of the jump cache hash bits vary for
+    addresses on the same page.  The top bits are the same.  This allows
+    TLB invalidation to quickly clear a subset of the hash table.  */
+-#define TB_JMP_PAGE_BITS (TB_JMP_CACHE_BITS / 2)
++#define TB_JMP_PAGE_BITS 6
+ #define TB_JMP_PAGE_SIZE (1 << TB_JMP_PAGE_BITS)
+ #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
+ #define TB_JMP_PAGE_MASK (TB_JMP_CACHE_SIZE - TB_JMP_PAGE_SIZE)
+ 
