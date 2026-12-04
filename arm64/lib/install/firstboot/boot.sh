@@ -151,5 +151,12 @@ else
   timeout "$SECS" "${cmd[@]}" >"$W/qemu.out" 2>&1 &
 fi
 echo $! > "$W/qemu.pid"
+# The RAM memfd is held for the life of this QEMU. A holder left behind keeps the whole guest RAM alive for
+# MEMFD_HOLD seconds (86400 here), and back-to-back boots then run the host out of memory: stop it with the QEMU
+# it serves. Single-user mode without SINGLE_MEMFD has no holder.
+if [ -n "${memfd_pid:-}" ]; then
+  qemu_pid=$(cat "$W/qemu.pid")
+  ( while kill -0 "$qemu_pid" 2>/dev/null; do sleep 5; done; kill "$memfd_pid" 2>/dev/null ) &
+fi
 for _ in $(seq 1 240); do [ -S "$W/qmp.sock" ] && break; sleep 0.5; done
 echo "pid $(cat "$W/qemu.pid") qmp $W/qmp.sock serial $W/serial.sock nbd $W/nbd.sock"
