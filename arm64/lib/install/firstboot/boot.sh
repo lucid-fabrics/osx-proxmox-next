@@ -21,7 +21,11 @@ AMBROSIA=${AMBROSIA:-$PREFIX/share/snapintosh/ambrosia/ambrosia.bin}
 ECID=${ECID:?ECID is not set}; DISK=${DISK:?DISK is not set}; AUX=${AUX:?AUX is not set}
 # Default vCPUs and render threads follow the host's threads: TCG runs one thread per vCPU, so the guest
 # oversubscribes a host with fewer threads and leaves a larger one idle. 12 is the most the golden was benched with.
-HOST_THREADS=$(nproc 2>/dev/null || echo 8)
+# On a host with fast and slow cores QEMU is pinned to the fast ones and only they count (lib/hybridcpu.sh); inside a VM that
+# layout is invisible and nothing changes.
+if [ -r "$LIB/hybridcpu.sh" ]; then . "$LIB/hybridcpu.sh"; else hybrid_threads() { nproc 2>/dev/null || echo "${1:-8}"; }; hybrid_pin_cpus() { :; }; fi
+HOST_THREADS=$(hybrid_threads 8)
+PIN_CPUS=$(hybrid_pin_cpus); pin=(); [ -z "$PIN_CPUS" ] || pin=(taskset -c "$PIN_CPUS")
 [ "$HOST_THREADS" -ge 2 ] || HOST_THREADS=2
 if [ "${CPUS:-}" = "" ]; then CPUS=$HOST_THREADS; [ "$CPUS" -le 12 ] || CPUS=12; fi
 # max advertises SVE and SME, which no Apple machine in this flow has, so macOS dispatches to SVE code paths that TCG
@@ -85,7 +89,7 @@ if [ "${NO_RND:-0}" != 1 ]; then
   set -e
   grep -q "Property 'vmapple-machine.rnd' not found" "$W/rndtest.out" || RNDM=",rnd=0x4d32b1a7"
 fi
-echo "mode=$MODE qemu=$QEMU ram=$RAM cpus=$CPUS rnd='${RNDM}'" > "$W/boot.log"
+echo "mode=$MODE qemu=$QEMU ram=$RAM cpus=$CPUS rnd='${RNDM}'${PIN_CPUS:+ pin=$PIN_CPUS}" > "$W/boot.log"
 rm -f "$W/serial.sock" "$W/qmp.sock" "$W/serial.log" "$W/nbd.sock" "$W/memfd.path"
 date +%s.%N > "$W/start"
 cmd=("$QEMU" -accel "tcg,tb-size=2047${PCACHE:+,pcache=$PCACHE,pcache-mode=$PCMODE}"
@@ -163,9 +167,9 @@ if [ "$MODE" = desktop ]; then
   fi
 fi
 if [ "$SECS" = 0 ]; then
-  "${cmd[@]}" >"$W/qemu.out" 2>&1 &
+  "${pin[@]}" "${cmd[@]}" >"$W/qemu.out" 2>&1 &
 else
-  timeout "$SECS" "${cmd[@]}" >"$W/qemu.out" 2>&1 &
+  "${pin[@]}" timeout "$SECS" "${cmd[@]}" >"$W/qemu.out" 2>&1 &
 fi
 echo $! > "$W/qemu.pid"
 # The RAM memfd is held for the life of this QEMU. A holder left behind keeps the whole guest RAM alive for

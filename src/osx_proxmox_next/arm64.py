@@ -69,6 +69,7 @@ _SSH_KEY_RE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [
 _PATH_RE = re.compile(r"/[A-Za-z0-9._@+/\-]+")
 _USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 _ECID_RE = re.compile(r"[0-9]{1,20}")
+_AFFINITY_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?(,[0-9]{1,5}(-[0-9]{1,5})?)*")
 
 
 @dataclass
@@ -103,6 +104,9 @@ class Arm64Config:
     template_file: str = ""          # golden LocalPolicy template on this Proxmox host, uploaded to the runner
     guest_user: str = DEFAULT_GUEST_USER   # the first macOS account, made by firstboot
     password_file: str = ""          # password for that account on this Proxmox host, uploaded to the runner
+    cores_set: bool = False          # the user chose the cores: a hybrid host never lowers them
+    affinity: str = ""               # the user's CPU list for the runner (qm --affinity); empty = pin to the fast cores of a hybrid host
+    hybrid_pin: bool = True          # False = never pin or cap on a hybrid host
 
     @property
     def archive_url(self) -> str:
@@ -119,6 +123,8 @@ def validate_arm64_config(config: Arm64Config) -> list[str]:
         issues.append("Storage target must be alphanumeric, hyphens, underscores only.")
     if config.cores < MIN_CORES:
         issues.append(f"At least {MIN_CORES} CPU cores are required.")
+    if config.affinity and not _AFFINITY_RE.fullmatch(config.affinity):
+        issues.append("CPU affinity must be a list like 0-15 or 0-7,16 (CPU numbers and ranges).")
     if config.memory_mb < MIN_MEMORY_MB:
         issues.append(f"At least {MIN_MEMORY_MB} MB RAM is required.")
     if config.disk_gb < MIN_DISK_GB:

@@ -4,7 +4,9 @@ import math
 from dataclasses import dataclass
 from enum import Enum
 
+from .arm64 import ARM64_TAG
 from .defaults import detect_cpu_info
+from .hybrid_cpu import detect_fast_cpus, format_cpu_list, runner_cpu_fix
 from .infrastructure import ProxmoxAdapter, get_proxmox_adapter
 
 
@@ -199,6 +201,26 @@ def _check_cpu_hedt(cfg: dict[str, str], vmid: int) -> DoctorCheck | None:
     return None
 
 
+def _is_arm64_runner(cfg: dict[str, str]) -> bool:
+    return ARM64_TAG in cfg.get("tags", "").replace(";", ",").replace(" ", ",").split(",")
+
+
+def _check_runner_cpu(cfg: dict[str, str], vmid: int) -> DoctorCheck:
+    """A runner VM on a host with fast and slow cores should be pinned to the fast ones and not be larger than they are."""
+    fast = detect_fast_cpus()
+    if not fast:
+        return DoctorCheck("runner-cpu", Severity.OK, "This host has one kind of CPU core, so the runner needs no pinning")
+    problem, fix = runner_cpu_fix(cfg, vmid, fast)
+    if not problem:
+        return DoctorCheck("runner-cpu", Severity.OK,
+                           f"The runner stays on the {len(fast)} fast threads ({format_cpu_list(fast)}) of this host")
+    return DoctorCheck(
+        "runner-cpu", Severity.WARN,
+        f"This host has fast and slow CPU cores and the runner {problem}: a vCPU on a slow core holds the whole guest back. "
+        "Nothing was changed: run the fix, then stop and start the VM",
+        fix=fix)
+
+
 def run_doctor(vmid: int, adapter: ProxmoxAdapter | None = None) -> list[DoctorCheck]:
     if adapter is None:
         adapter = get_proxmox_adapter()
@@ -208,6 +230,8 @@ def run_doctor(vmid: int, adapter: ProxmoxAdapter | None = None) -> list[DoctorC
         return [DoctorCheck("vm", Severity.FAIL, f"VM {vmid} not found or inaccessible: {result.output}")]
 
     cfg = _parse_qm_config(result.output)
+    if _is_arm64_runner(cfg):
+        return [_check_runner_cpu(cfg, vmid)]
 
     checks = [
         _check_balloon(cfg, vmid),

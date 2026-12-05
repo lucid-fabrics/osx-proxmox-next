@@ -175,9 +175,11 @@ else
 fi
 
 # Guest vCPUs: the host's threads by default, 12 at most (the most the golden was benched with).
-# TCG runs one thread per vCPU, so a fixed count oversubscribes small hosts and idles large ones.
+# TCG runs one thread per vCPU, so a fixed count oversubscribes small hosts and idles large ones. On a host with fast
+# and slow cores only the fast threads count (boot.sh pins QEMU to them, see lib/hybridcpu.sh).
+if [ -r "$LIB/hybridcpu.sh" ]; then . "$LIB/hybridcpu.sh"; else hybrid_threads() { nproc 2>/dev/null || echo "${1:-8}"; }; fi
 if [ -z "${FIRSTBOOT_CPUS:-}" ]; then
-  FIRSTBOOT_CPUS=$(nproc 2>/dev/null || echo 8)
+  FIRSTBOOT_CPUS=$(hybrid_threads 8)
   [ "$FIRSTBOOT_CPUS" -ge 2 ] || FIRSTBOOT_CPUS=2
   [ "$FIRSTBOOT_CPUS" -le 12 ] || FIRSTBOOT_CPUS=12
 fi

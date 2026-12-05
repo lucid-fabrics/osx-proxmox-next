@@ -18,6 +18,7 @@ from .arm64 import (
 )
 from .arm64_cloudinit import render_cloud_init
 from .domain import PlanStep
+from .hybrid_cpu import detect_fast_cpus, format_cpu_list
 from .planner import build_destroy_plan
 
 __all__ = ["IMAGE_DIR", "SNIPPET_DIR", "build_arm64_destroy_plan", "build_arm64_plan", "host_key_path", "key_path", "snippet_path"]
@@ -158,16 +159,33 @@ def _net0(config: Arm64Config) -> str:
     return f"virtio,bridge={config.bridge}{tag}"
 
 
+def runner_cpu(config: Arm64Config) -> tuple[int, str, str]:
+    """(cores, affinity, plain reason) for the runner. Only a hybrid host changes anything, and what the user set wins.
+
+    On a hybrid host the emulated vCPUs wait on each other all the time, so the runner is pinned to the fast cores and its
+    default cores never exceed their thread count."""
+    if config.affinity or not config.hybrid_pin:
+        return config.cores, config.affinity, ""
+    fast = detect_fast_cpus()
+    if not fast:
+        return config.cores, "", ""
+    cores = config.cores if config.cores_set else min(config.cores, len(fast))
+    pin = format_cpu_list(fast)
+    return cores, pin, (f"This host has fast and slow CPU cores: pinning the runner to the {len(fast)} fast threads ({pin}), "
+                        "because one vCPU on a slow core holds the whole guest back (--no-hybrid-pin turns this off).")
+
+
 def build_arm64_plan(config: Arm64Config) -> list[PlanStep]:
     issues = validate_arm64_config(config)
     if issues:
         raise ValueError(f"Invalid arm64 config: {'; '.join(issues)}")
     vmid = str(config.vmid)
+    cores, affinity, why = runner_cpu(config)
     image = f"{IMAGE_DIR}/{DEBIAN_IMAGE_URL.rsplit('/', 1)[1]}"
     # --vga std: the Proxmox console is the VM's VGA, where osx-console puts the guest desktop; --serial0 stays for qm terminal
     create = [
         "qm", "create", vmid, "--name", config.name, "--memory", str(config.memory_mb),
-        "--cores", str(config.cores), "--cpu", "host", "--ostype", "l26", "--machine", "q35",
+        "--cores", str(cores), "--cpu", "host", "--ostype", "l26", "--machine", "q35",
         "--scsihw", "virtio-scsi-single", "--net0", _net0(config), "--serial0", "socket", "--vga", "std",
         "--agent", "enabled=1", "--tags", ARM64_TAG, "--onboot", "0",
     ]
@@ -177,11 +195,15 @@ def build_arm64_plan(config: Arm64Config) -> list[PlanStep]:
              "--ciuser", RUNNER_USER, "--ipconfig0", "ip=dhcp",
              "--cicustom", f"vendor=local:snippets/osx-next-arm64-{vmid}.yaml",
              "--sshkeys", key_path(config.vmid)]
+    pin = ([PlanStep(title=why, argv=["qm", "set", vmid, "--affinity", affinity])] if why else
+           ([PlanStep(title="Pin the runner to the CPUs you chose", argv=["qm", "set", vmid, "--affinity", affinity])]
+            if affinity else []))
     steps = [
         _sh("Check snippet storage", _CHECK_SNIPPETS, _SNIPPET_STORAGE),
         PlanStep(title="Make the image folder", argv=["mkdir", "-p", IMAGE_DIR]),
         _sh("Fetch the Debian 13 cloud image", _FETCH_IMAGE, DEBIAN_IMAGE_URL, DEBIAN_SUMS_URL, image),
         PlanStep(title="Create the runner VM", argv=create),
+        *pin,
         PlanStep(title="Import the disk", argv=[
             "qm", "set", vmid, "--scsi0", f"{config.storage}:0,import-from={image},discard=on,ssd=1,iothread=1"]),
         PlanStep(title="Grow the disk", argv=["qm", "resize", vmid, "scsi0", f"{config.disk_gb}G"]),

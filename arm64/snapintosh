@@ -18,6 +18,8 @@ LIB=$ROOT/lib
 # ---------------------------------------------------------------- config
 # shellcheck source=pins.env
 . "$ROOT/pins.env"
+# shellcheck source=lib/hybridcpu.sh
+. "$LIB/hybridcpu.sh"
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/snapintosh/pins.env
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
@@ -583,7 +585,7 @@ settime_budget() {
     dec_into t "$SETTIME_TIMEOUT" SETTIME_TIMEOUT seconds
     echo "$t"; return
   fi
-  dec_into t "${SNAPINTOSH_CHECK_THREADS:-$(nproc)}" SNAPINTOSH_CHECK_THREADS threads
+  dec_into t "${SNAPINTOSH_CHECK_THREADS:-$(hybrid_threads)}" SNAPINTOSH_CHECK_THREADS threads
   if [ "$t" -ge 12 ]; then echo 120; elif [ "$t" -ge 8 ]; then echo 300; else echo 600; fi
 }
 
@@ -616,8 +618,10 @@ cmd_check_host() {
   echo "snapintosh check-host"
   if [ "$(uname -m)" = x86_64 ]; then ok "arch x86_64"; else bad "arch $(uname -m): only x86_64 hosts are built and tested"; fi
   model=$(awk -F: '/model name/ {gsub(/^ +/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || true)
-  dec_into cores "${SNAPINTOSH_CHECK_THREADS:-$(nproc)}" SNAPINTOSH_CHECK_THREADS threads   # the override is for the tests
+  dec_into cores "${SNAPINTOSH_CHECK_THREADS:-$(hybrid_threads)}" SNAPINTOSH_CHECK_THREADS threads   # the override is for the tests
   info "cpu: ${model:-unknown}, $cores threads"
+  local fast_cpus; fast_cpus=$(hybrid_pin_cpus)
+  [ -z "$fast_cpus" ] || info "fast and slow cores: QEMU is pinned to the $cores fast threads ($fast_cpus) so no vCPU waits on a slow core (SNAPINTOSH_HYBRID=0 turns it off)"
   if [ "$cores" -ge 16 ]; then ok "$cores threads (lab reference: 16 vCPU Ryzen 9 9950X, guest 12 vCPUs)"
   elif [ "$cores" -ge 8 ]; then
     warn "$cores threads: works, slower. Cores matter: on 6 slow cores the first Safari launch of a boot loops for 2 to 5 minutes (GPU-process 3 s watchdog; a fix is in progress), and drag was 3.2 fps on ANV. Consider --cpus $cores or fewer"
@@ -1750,8 +1754,9 @@ make_disk_quiet() {
 
 # ---------------------------------------------------------------- run / snapshot / resume
 # vCPUs follow the host's threads (TCG runs one thread per vCPU), 12 at most: the bench keeps vCPUs at or
-# below host threads, and a fixed 12 oversubscribes a 6 or 8 thread host.
-CPUS=$(nproc 2>/dev/null || echo 12)
+# below host threads, and a fixed 12 oversubscribes a 6 or 8 thread host. On a host with fast and slow cores QEMU
+# is pinned to the fast ones (lib/hybridcpu.sh) and only they count.
+CPUS=$(hybrid_threads 12)
 [ "$CPUS" -ge 2 ] || CPUS=2
 [ "$CPUS" -le 12 ] || CPUS=12
 RAM=8G; FW=${SNAPINTOSH_FW:-ambrosia}; GPU=auto; ICD=""; MESA=""; VNC=""; VNC_INSECURE=0; SSHPORT=$SSH_PORT_DEFAULT; SECS=3600
@@ -1860,6 +1865,7 @@ launch() {
   fi
   # resume: the build that saved the snapshot, or one with the same state format, or the older binary `build` kept (snapctl.py pick)
   [ "$MODE" = resume ] && [ "$DRY" != 1 ] && { Q=$(python3 -I "$LIB/snapctl.py" pick "$SNAPNAME" "$Q") || exit 3; }
+  local -a pin=(); local pin_cpus; pin_cpus=$(hybrid_pin_cpus); [ -z "$pin_cpus" ] || pin=(taskset -c "$pin_cpus")
   local f gpu_sel; gpu_sel=$(pick_gpu); local gpu=${gpu_sel%% *}
   local ECID; ECID=$([ -f "$VM/machineid.bin" ] && ecid || echo 0)
   local extra=""
@@ -1875,7 +1881,7 @@ launch() {
   export SNAP_IOFENCE_PATCH=${SNAP_IOFENCE_PATCH:-1}
   # render threads: never more than the host's threads (8 at most), so lavapipe does not compete with TCG for cores
   local lp_threads
-  lp_threads=$(nproc 2>/dev/null || echo 8)
+  lp_threads=$(hybrid_threads 8)
   [ "$lp_threads" -ge 2 ] || lp_threads=2
   [ "$lp_threads" -le 8 ] || lp_threads=8
   export LP_NUM_THREADS=${LP_NUM_THREADS:-$lp_threads} REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=${M2V_INPLACE_RT:-1} REIMS_VGPU_LOG=${REIMS_VGPU_LOG:-warn}
@@ -1938,7 +1944,7 @@ launch() {
     -device "virtio-net-pci,netdev=net0,romfile=,mac=52:54:00:76:61:70")
 
   if [ "$DRY" = 1 ]; then
-    echo "mode=$MODE fw=$FW gpu=$gpu${VK_ICD_FILENAMES:+ ICD=$VK_ICD_FILENAMES} cpus=$CPUS ram=$RAM golden=$base"
+    echo "mode=$MODE fw=$FW gpu=$gpu${VK_ICD_FILENAMES:+ ICD=$VK_ICD_FILENAMES} cpus=$CPUS ram=$RAM golden=$base${pin_cpus:+ pin=$pin_cpus}"
     echo "env: SNAP_IOFENCE_PATCH=$SNAP_IOFENCE_PATCH LP_NUM_THREADS=$LP_NUM_THREADS REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=$M2V_INPLACE_RT REIMS_VGPU_LOG=$REIMS_VGPU_LOG"
     printf '%q ' "${cmd[@]}"; echo
     return 0
@@ -1986,7 +1992,7 @@ launch() {
   cmd=("${cmd[@]/\$MEMFD/$(cat "$R/memfd.path")}")
   echo "run dir: $R   ssh: ssh -p $SSHPORT -i $key -o UserKnownHostsFile=$KNOWN_HOSTS -o StrictHostKeyChecking=accept-new root@127.0.0.1   renderer: $([ "$gpu" = 1 ] && echo "GPU ${VK_ICD_FILENAMES}" || echo lavapipe)"
   date +%s.%N > "$R/start"
-  timeout "$SECS" python3 -I "$LIB/pdeath.py" "${cmd[@]}" >"$R/qemu.out" 2>&1 &
+  "${pin[@]}" timeout "$SECS" python3 -I "$LIB/pdeath.py" "${cmd[@]}" >"$R/qemu.out" 2>&1 &
   QP=$!
   track "$QP"
   echo $QP > "$R/qemu.pid"

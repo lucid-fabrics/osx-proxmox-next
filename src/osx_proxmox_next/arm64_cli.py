@@ -33,7 +33,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         cmd.add_argument("--vmid", type=int, required=True)
         cmd.add_argument("--name", required=True)
         cmd.add_argument("--storage", required=True, help="Storage for the runner's disk")
-        cmd.add_argument("--cores", type=int, default=DEFAULT_CORES)
+        cmd.add_argument("--cores", type=int, default=None,
+                         help=f"Runner CPU cores (default {DEFAULT_CORES}, fewer on a host with fast and slow cores)")
+        cmd.add_argument("--affinity", default="", help="Pin the runner to these host CPUs (qm --affinity, e.g. 0-15)")
+        cmd.add_argument("--no-hybrid-pin", action="store_true",
+                         help="On a host with fast and slow cores, do not pin the runner to the fast ones")
         cmd.add_argument("--memory", type=int, default=DEFAULT_MEMORY_MB, help="Runner RAM in MB")
         cmd.add_argument("--disk", type=int, default=DEFAULT_DISK_GB, help="Runner disk in GB")
         cmd.add_argument("--bridge", default="vmbr0")
@@ -80,7 +84,7 @@ def _config(args: argparse.Namespace) -> Arm64Config:
     if args.ssh_key_file:
         key = Path(args.ssh_key_file).read_text(encoding="utf-8").strip()
     return Arm64Config(
-        vmid=args.vmid, name=args.name, storage=args.storage, cores=args.cores, memory_mb=args.memory,
+        vmid=args.vmid, name=args.name, storage=args.storage, cores=DEFAULT_CORES if args.cores is None else args.cores, memory_mb=args.memory,
         disk_gb=args.disk, bridge=args.bridge, vlan=args.vlan, cpu_units=args.cpuunits, ssh_public_key=key,
         gpu_pci=args.gpu_pci, source_url=args.source_url, source_ref=args.source_ref,
         source_sha256=args.source_sha256, renderer_url=args.renderer_url, renderer_sha256=args.renderer_sha256,
@@ -88,7 +92,8 @@ def _config(args: argparse.Namespace) -> Arm64Config:
         ipsw_file=args.ipsw_file, bundle_file=args.bundle_file, ramdisk_file=args.ramdisk_file,
         restore_ambrosia_file=args.restore_ambrosia_file, cache_dir=args.cache_dir, aux_file=args.aux_file, kdk_dir=args.kdk_dir,
         template_file=args.template_file, guest_user=args.user,
-        password_file=args.password_file,
+        password_file=args.password_file, cores_set=args.cores is not None, affinity=args.affinity,
+        hybrid_pin=not args.no_hybrid_pin,
     )
 
 

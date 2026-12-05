@@ -177,6 +177,7 @@ def validate_arm64_new_mac(
     config = Arm64Config(
         vmid=int(vmid), name=state.name.strip(), storage=state.storage.strip(), cores=int(cores),
         memory_mb=int(memory_mb), disk_gb=int(disk), bridge=state.bridge.strip(), vlan=int(vlan or 0),
+        cores_set=state.size == "custom",
         source_ref=arm64.DEFAULT_SOURCE_REF, source_sha256=arm64.DEFAULT_SOURCE_SHA256,   # read now, so a release pin set later is used
     )
     for issue in validate_arm64_config(config):

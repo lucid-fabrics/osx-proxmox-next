@@ -28,6 +28,13 @@ def _no_host_memory_limit(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _homogeneous_host_cpu(monkeypatch, tmp_path_factory):
+    """Plans and the runner doctor read the host's CPU layout from /sys: tests see an empty one (no hybrid host) unless
+    they point hybrid_cpu.SYSFS_ROOT at a fixture tree."""
+    monkeypatch.setattr("osx_proxmox_next.hybrid_cpu.SYSFS_ROOT", tmp_path_factory.mktemp("sysfs"))
+
+
+@pytest.fixture(autouse=True)
 def _no_github_for_device_list(monkeypatch, tmp_path):
     """The Intel device list is derived from a WhateverXe release on GitHub. Tests never reach GitHub: with
     IGPU_DEVICES_OFFLINE set the engine uses the bundled list (labelled as a fallback). Tests of the release path
