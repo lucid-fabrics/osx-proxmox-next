@@ -1,4 +1,4 @@
-From 9ffbb7bd31ce6dee774eb7f5ee565f006db8fc1f Mon Sep 17 00:00:00 2001
+From e6e444e4f60de6d70e77887a687dec0b14e41f89 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] perf(tcg): keep TLB and jump cache state across ASID switches
@@ -72,7 +72,7 @@ found.
  create mode 100644 tests/tcg/aarch64/system/va-params.c
 
 diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
-index 257211235d..5ede8c5ff6 100644
+index b2f4c80b55..14a0c27d2f 100644
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
 @@ -45,6 +45,9 @@
@@ -99,7 +99,7 @@ index 257211235d..5ede8c5ff6 100644
  
          TCGTBCPUState s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
          s.cflags = curr_cflags(cpu);
-@@ -797,6 +805,18 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
+@@ -799,6 +807,18 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
       */
      qatomic_set_mb(&cpu->neg.icount_decr.u16.high, 0);
  
@@ -119,7 +119,7 @@ index 257211235d..5ede8c5ff6 100644
      assert(!cpu_test_interrupt(cpu, ~0));
  #else
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
-index 7f7c208ba1..024c5c1ee8 100644
+index dc83f3bad8..84a06a155a 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -45,6 +45,13 @@
@@ -1081,7 +1081,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  }
  
  static int probe_access_internal(CPUState *cpu, vaddr addr,
-@@ -1616,6 +2189,8 @@ typedef struct MMULookupPageData {
+@@ -1612,6 +2185,8 @@ typedef struct MMULookupPageData {
      vaddr addr;
      int flags;
      int size;
@@ -1090,7 +1090,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  } MMULookupPageData;
  
  typedef struct MMULookupLocals {
-@@ -1709,7 +2284,7 @@ static void mmu_watch_or_dirty(CPUState *cpu, MMULookupPageData *data,
+@@ -1705,7 +2280,7 @@ static void mmu_watch_or_dirty(CPUState *cpu, MMULookupPageData *data,
  
      /* Note that notdirty is only set for writes. */
      if (flags & TLB_NOTDIRTY) {
@@ -1099,7 +1099,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          flags &= ~TLB_NOTDIRTY;
      }
      data->flags = flags;
-@@ -1741,8 +2316,10 @@ static bool mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
+@@ -1737,8 +2312,10 @@ static bool mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
  
      l->page[0].addr = addr;
      l->page[0].size = memop_size(l->memop);
@@ -1110,7 +1110,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  
      /* Lookup and recognize exceptions from the first page. */
      mmu_lookup1(cpu, &l->page[0], l->memop, l->mmu_idx, type, ra);
-@@ -1793,6 +2370,36 @@ static bool mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
+@@ -1789,6 +2366,36 @@ static bool mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
      return crosspage;
  }
  
@@ -1147,7 +1147,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  /*
   * Probe for an atomic operation.  Do not allow unaligned operations,
   * or io operations to proceed.  Return the host address.
-@@ -2700,6 +3307,7 @@ static void do_st1_mmu(CPUState *cpu, vaddr addr, uint8_t val,
+@@ -2696,6 +3303,7 @@ static void do_st1_mmu(CPUState *cpu, vaddr addr, uint8_t val,
      tcg_debug_assert(!crosspage);
  
      do_st_1(cpu, &l.page[0], val, l.mmu_idx, ra);
@@ -1155,7 +1155,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  }
  
  static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
-@@ -2713,6 +3321,7 @@ static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
+@@ -2709,6 +3317,7 @@ static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
      crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
      if (likely(!crosspage)) {
          do_st_2(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
@@ -1163,7 +1163,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          return;
      }
  
-@@ -2723,6 +3332,7 @@ static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
+@@ -2719,6 +3328,7 @@ static void do_st2_mmu(CPUState *cpu, vaddr addr, uint16_t val,
      }
      do_st_1(cpu, &l.page[0], a, l.mmu_idx, ra);
      do_st_1(cpu, &l.page[1], b, l.mmu_idx, ra);
@@ -1171,7 +1171,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  }
  
  static void do_st4_mmu(CPUState *cpu, vaddr addr, uint32_t val,
-@@ -2735,6 +3345,7 @@ static void do_st4_mmu(CPUState *cpu, vaddr addr, uint32_t val,
+@@ -2731,6 +3341,7 @@ static void do_st4_mmu(CPUState *cpu, vaddr addr, uint32_t val,
      crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
      if (likely(!crosspage)) {
          do_st_4(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
@@ -1179,7 +1179,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          return;
      }
  
-@@ -2744,6 +3355,7 @@ static void do_st4_mmu(CPUState *cpu, vaddr addr, uint32_t val,
+@@ -2740,6 +3351,7 @@ static void do_st4_mmu(CPUState *cpu, vaddr addr, uint32_t val,
      }
      val = do_st_leN(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
      (void) do_st_leN(cpu, &l.page[1], val, l.mmu_idx, l.memop, ra);
@@ -1187,7 +1187,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  }
  
  static void do_st8_mmu(CPUState *cpu, vaddr addr, uint64_t val,
-@@ -2756,6 +3368,7 @@ static void do_st8_mmu(CPUState *cpu, vaddr addr, uint64_t val,
+@@ -2752,6 +3364,7 @@ static void do_st8_mmu(CPUState *cpu, vaddr addr, uint64_t val,
      crosspage = mmu_lookup(cpu, addr, oi, ra, MMU_DATA_STORE, &l);
      if (likely(!crosspage)) {
          do_st_8(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
@@ -1195,7 +1195,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          return;
      }
  
-@@ -2765,6 +3378,7 @@ static void do_st8_mmu(CPUState *cpu, vaddr addr, uint64_t val,
+@@ -2761,6 +3374,7 @@ static void do_st8_mmu(CPUState *cpu, vaddr addr, uint64_t val,
      }
      val = do_st_leN(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
      (void) do_st_leN(cpu, &l.page[1], val, l.mmu_idx, l.memop, ra);
@@ -1203,7 +1203,7 @@ index 7f7c208ba1..024c5c1ee8 100644
  }
  
  static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
-@@ -2792,6 +3406,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
+@@ -2788,6 +3402,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
              }
              store_atom_16(cpu, ra, l.page[0].haddr, l.memop, val);
          }
@@ -1211,7 +1211,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          return;
      }
  
-@@ -2809,6 +3424,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
+@@ -2805,6 +3420,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
          }
          do_st_8(cpu, &l.page[0], a, l.mmu_idx, mop8, ra);
          do_st_8(cpu, &l.page[1], b, l.mmu_idx, mop8, ra);
@@ -1219,7 +1219,7 @@ index 7f7c208ba1..024c5c1ee8 100644
          return;
      }
  
-@@ -2823,6 +3439,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
+@@ -2819,6 +3435,7 @@ static void do_st16_mmu(CPUState *cpu, vaddr addr, Int128 val,
          b = do_st16_leN(cpu, &l.page[0], val, l.mmu_idx, l.memop, ra);
          do_st_leN(cpu, &l.page[1], b, l.mmu_idx, l.memop, ra);
      }
@@ -1342,7 +1342,7 @@ index 4313864d2c..980f1e3ce2 100644
      h = tb_hash_func(tb_page_addr0(tb), (tb->cflags & CF_PCREL ? 0 : tb->pc),
                       tb->flags, tb->cs_base, tb->cflags);
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 328d96aba3..bda13cdc49 100644
+index ea8257935e..a540c05c8a 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -267,6 +267,10 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
@@ -1357,7 +1357,7 @@ index 328d96aba3..bda13cdc49 100644
      assert_memory_lock();
      qemu_thread_jit_write();
 diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
-index cd7d079fe0..eaa76113c7 100644
+index 57daded60f..26802d5dac 100644
 --- a/accel/tcg/translator.c
 +++ b/accel/tcg/translator.c
 @@ -20,6 +20,8 @@
@@ -1369,7 +1369,7 @@ index cd7d079fe0..eaa76113c7 100644
  
  static void set_can_do_io(DisasContextBase *db, bool val)
  {
-@@ -520,3 +522,85 @@ void translator_fake_ld(DisasContextBase *db, const void *data, size_t len)
+@@ -528,3 +530,85 @@ void translator_fake_ld(DisasContextBase *db, const void *data, size_t len)
      db->fake_insn = true;
      record_save(db, db->pc_first, data, len);
  }
@@ -1782,7 +1782,7 @@ index b54035fb13..71a6584222 100644
      uint32_t interrupt_request;
      unsigned singlestep_flags;
 diff --git a/include/tcg/tcg-op-common.h b/include/tcg/tcg-op-common.h
-index 1fe342db0d..9969ff88ee 100644
+index c7d1529c4f..248c106715 100644
 --- a/include/tcg/tcg-op-common.h
 +++ b/include/tcg/tcg-op-common.h
 @@ -85,6 +85,14 @@ void tcg_gen_goto_tb(unsigned idx);
@@ -1849,7 +1849,7 @@ index 8ebb9692af..57f861bd00 100644
  
      /* Internal CPU feature flags.  */
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index af45234ad2..3d973a9af3 100644
+index 4ed91ac85a..e8a0a65076 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
 @@ -35,6 +35,7 @@
@@ -1860,7 +1860,7 @@ index af45234ad2..3d973a9af3 100644
  
  static void switch_mode(CPUARMState *env, int mode);
  #ifndef CONFIG_USER_ONLY
-@@ -2813,10 +2814,26 @@ static void vmsa_ttbr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -2814,10 +2815,26 @@ static void vmsa_ttbr_write(CPUARMState *env, const ARMCPRegInfo *ri,
                              uint64_t value)
  {
      /* If the ASID changes (with a 64-bit write), we must flush the TLB.  */
@@ -1888,7 +1888,7 @@ index af45234ad2..3d973a9af3 100644
      }
      raw_write(env, ri, value);
  }
-@@ -6161,7 +6178,8 @@ static void tcr2_el1_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -6162,7 +6179,8 @@ static void tcr2_el1_write(CPUARMState *env, const ARMCPRegInfo *ri,
      }
      if (cpu_isar_feature(aa64_asid2, cpu)) {
          valid_mask |= TCR2_FNG1 | TCR2_FNG0 | TCR2_A2;
@@ -1898,7 +1898,7 @@ index af45234ad2..3d973a9af3 100644
              tlb_flush_by_mmuidx(CPU(cpu), alle1_tlbmask(env));
          }
      }
-@@ -9831,11 +9849,51 @@ static ARMGranuleSize sanitize_gran_size(ARMCPU *cpu, ARMGranuleSize gran,
+@@ -9832,11 +9850,51 @@ static ARMGranuleSize sanitize_gran_size(ARMCPU *cpu, ARMGranuleSize gran,
      return Gran64K;
  }
  
@@ -1954,7 +1954,7 @@ index af45234ad2..3d973a9af3 100644
      bool epd, hpd, tsz_oob, ds, ha, hd, pie = false;
      bool mtx, aie = false;
      int select, tsz, tbi, max_tsz, min_tsz, ps, sh;
-@@ -9862,10 +9920,9 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
+@@ -9863,10 +9921,9 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
                         && cpu_isar_feature(aa64_s1pie, cpu));
                  aie = (extract64(tcr, 37, 1)
                         && cpu_isar_feature(aa64_aie, cpu));
@@ -1968,7 +1968,7 @@ index af45234ad2..3d973a9af3 100644
              }
          }
          epd = false;
-@@ -9910,12 +9967,8 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
+@@ -9911,12 +9968,8 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
              epd = true;
          }
  
@@ -1983,7 +1983,7 @@ index af45234ad2..3d973a9af3 100644
      }
      hpd |= pie;
  
-@@ -10002,6 +10055,49 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
+@@ -10003,6 +10056,49 @@ ARMVAParameters aa64_va_parameters(CPUARMState *env, uint64_t va,
      };
  }
  
@@ -2034,10 +2034,10 @@ index af45234ad2..3d973a9af3 100644
  /*
   * Return the exception level to which FP-disabled exceptions should
 diff --git a/target/arm/ptw.c b/target/arm/ptw.c
-index a29de0385f..31aaffe356 100644
+index 6671aba42f..a0172bfb6c 100644
 --- a/target/arm/ptw.c
 +++ b/target/arm/ptw.c
-@@ -2328,6 +2328,23 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
+@@ -2332,6 +2332,23 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
          uint8_t attrindx;
          uint64_t mair;
  
@@ -2061,7 +2061,7 @@ index a29de0385f..31aaffe356 100644
          switch (out_space) {
          case ARMSS_Root:
              /*
-@@ -3704,7 +3721,7 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
+@@ -3708,7 +3725,7 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
      hwaddr ipa;
      int s1_prot, s1_lgpgsz;
      ARMSecuritySpace in_space = ptw->in_space;
@@ -2070,7 +2070,7 @@ index a29de0385f..31aaffe356 100644
      ARMCacheAttrs cacheattrs1;
      ARMSecuritySpace ipa_space;
      uint64_t hcr;
-@@ -3733,6 +3750,7 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
+@@ -3737,6 +3754,7 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
      s1_prot = result->f.prot;
      s1_lgpgsz = result->f.lg_page_size;
      s1_guarded = result->f.extra.arm.guarded;
@@ -2078,7 +2078,7 @@ index a29de0385f..31aaffe356 100644
      cacheattrs1 = result->cacheattrs;
      memset(result, 0, sizeof(*result));
  
-@@ -3786,6 +3804,8 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
+@@ -3790,6 +3808,8 @@ static bool get_phys_addr_twostage(CPUARMState *env, S1Translate *ptw,
  
      /* No BTI GP information in stage 2, we just use the S1 value */
      result->f.extra.arm.guarded = s1_guarded;
@@ -2144,7 +2144,7 @@ index 0077aeb4e2..5b2292fcb0 100644
  DEF_HELPER_2(pre_smc, void, env, i32)
  DEF_HELPER_1(vesb, void, env)
 diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
-index c4433be2ed..b62057dd20 100644
+index ace95bf7ae..3be5056904 100644
 --- a/target/arm/tcg/op_helper.c
 +++ b/target/arm/tcg/op_helper.c
 @@ -26,6 +26,9 @@
@@ -2157,7 +2157,7 @@ index c4433be2ed..b62057dd20 100644
  
  #define SIGNBIT (uint32_t)0x80000000
  #define SIGNBIT64 ((uint64_t)1 << 63)
-@@ -735,6 +738,13 @@ void HELPER(wfet)(CPUARMState *env, uint32_t rd)
+@@ -740,6 +743,13 @@ void HELPER(wfet)(CPUARMState *env, uint32_t rd)
  #endif
  }
  
@@ -2277,7 +2277,7 @@ index e215e58834..23d47b9adc 100644
  
  uint64_t HELPER(pacia)(CPUARMState *env, uint64_t x, uint64_t y)
 diff --git a/target/arm/tcg/translate-a64.c b/target/arm/tcg/translate-a64.c
-index 1780490065..7c262a7361 100644
+index 8606475293..a51ddf0175 100644
 --- a/target/arm/tcg/translate-a64.c
 +++ b/target/arm/tcg/translate-a64.c
 @@ -529,6 +529,47 @@ static void gen_step_complete_exception(DisasContext *s)
@@ -2379,7 +2379,7 @@ index 1780490065..7c262a7361 100644
      return true;
  }
  
-@@ -11250,7 +11312,7 @@ static void aarch64_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
+@@ -11263,7 +11325,7 @@ static void aarch64_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
              gen_a64_update_pc(dc, 4);
              /* fall through */
          case DISAS_JUMP:
@@ -2389,10 +2389,10 @@ index 1780490065..7c262a7361 100644
          case DISAS_NORETURN:
          case DISAS_SWI:
 diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
-index 055f3c5b40..9669b16ac4 100644
+index 8ebfc6ceac..09f69f1d17 100644
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
-@@ -5951,16 +5951,32 @@ static bool trans_CLREX(DisasContext *s, arg_CLREX *a)
+@@ -5983,16 +5983,32 @@ static bool trans_CLREX(DisasContext *s, arg_CLREX *a)
  
  static bool trans_DSB(DisasContext *s, arg_DSB *a)
  {
@@ -2427,10 +2427,10 @@ index 055f3c5b40..9669b16ac4 100644
  
  static bool trans_ISB(DisasContext *s, arg_ISB *a)
 diff --git a/tcg/tcg-op.c b/tcg/tcg-op.c
-index bbcb510c76..8b76d381a6 100644
+index 4d15d1abbd..d4d4e46549 100644
 --- a/tcg/tcg-op.c
 +++ b/tcg/tcg-op.c
-@@ -2605,6 +2605,12 @@ void tcg_gen_goto_tb(unsigned idx)
+@@ -2625,6 +2625,12 @@ void tcg_gen_goto_tb(unsigned idx)
      tcg_gen_op1i(INDEX_op_goto_tb, 0, idx);
  }
  
@@ -2444,7 +2444,7 @@ index bbcb510c76..8b76d381a6 100644
  {
      TCGv_ptr ptr;
 diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
-index 55fa0102e4..723fcfeca8 100644
+index f7467eb5b1..04d9da4c74 100644
 --- a/tests/tcg/aarch64/Makefile.softmmu-target
 +++ b/tests/tcg/aarch64/Makefile.softmmu-target
 @@ -72,6 +72,18 @@ run-semiconsole: semiconsole

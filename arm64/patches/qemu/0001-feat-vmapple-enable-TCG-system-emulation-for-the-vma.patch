@@ -1,4 +1,4 @@
-From 84141d3136a5269131cf188c9ba2a79057479785 Mon Sep 17 00:00:00 2001
+From 8bb316c597ccae85aad1669ca73f9bf648be962b Mon Sep 17 00:00:00 2001
 From: Anees Iqbal <hello@aneesiqbal.ai>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): enable TCG system emulation for the vmapple

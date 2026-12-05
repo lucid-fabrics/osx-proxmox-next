@@ -1,7 +1,8 @@
-From f771ed5bec4f6f01ff9986a10e5e56fc2132acfb Mon Sep 17 00:00:00 2001
+From 195b4d1cb0993b84325ee875295b17496312eb3f Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Fri, 4 Dec 2026 07:45:00 -0500
-Subject: [PATCH] perf(tcg): grow the jump cache and keep it across an ASID switch
+Subject: [PATCH] perf(tcg): grow the jump cache and keep it across an ASID
+ switch
 
 The direct-mapped jump cache held 4096 entries per vCPU, so a boot with a
 wide code footprint collided often and fell back to the shared translation
@@ -20,12 +21,13 @@ run-to-run range; the measured win is emulator CPU.
  2 files changed, 6 insertions(+), 3 deletions(-)
 
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index fbc5ab07da..adc09e9b07 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -558,8 +558,11 @@ void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap)
      cpu->neg.tlb.c.dirty = keep;
      qemu_spin_unlock(&cpu->neg.tlb.c.lock);
-
+ 
 -    tcg_flush_jmp_cache(cpu);
 -    tcg_flush_ras(cpu);
 +    /*
@@ -37,14 +39,15 @@ diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
      TLBS_INC(TS_FLUSH_ASID);
      TLBS_CYC(flush_cyc, ts_t0);
 diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+index c3a505e394..268dacd7ba 100644
 --- a/accel/tcg/tb-jmp-cache.h
 +++ b/accel/tcg/tb-jmp-cache.h
 @@ -12,7 +12,7 @@
  #include "qemu/rcu.h"
  #include "exec/cpu-common.h"
-
+ 
 -#define TB_JMP_CACHE_BITS 12
 +#define TB_JMP_CACHE_BITS 16
  #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
-
+ 
  /*

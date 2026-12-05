@@ -1,4 +1,4 @@
-From f9135a7cd4af4d93a6a89f24ff51eafc45c93291 Mon Sep 17 00:00:00 2001
+From bed49303eb95a9dc8c15856ec948e280708e998e Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): add the ambrosia=on machine layout

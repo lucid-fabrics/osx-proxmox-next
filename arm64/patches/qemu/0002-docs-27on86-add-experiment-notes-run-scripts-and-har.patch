@@ -1,4 +1,4 @@
-From 2cca7d69ea3c06d45854e45209be2261d40fd4ec Mon Sep 17 00:00:00 2001
+From 49c81da8dd8608cd33e038e23bf3b62ba5b48185 Mon Sep 17 00:00:00 2001
 From: Anees Iqbal <hello@aneesiqbal.ai>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] docs(27on86): add experiment notes, run scripts and harness
@@ -111,7 +111,7 @@ index 61fa39967b..b877b55ba8 100644
 +.idea/
 diff --git a/AGENTS.md b/AGENTS.md
 new file mode 100644
-index 0000000000..9214ab2e91
+index 0000000000..aa0505315c
 --- /dev/null
 +++ b/AGENTS.md
 @@ -0,0 +1,46 @@
@@ -421,7 +421,7 @@ index 0000000000..d6429290cd
 +artifacts.
 diff --git a/docs/experiments/E0003-vmapple-tcg-smoke.md b/docs/experiments/E0003-vmapple-tcg-smoke.md
 new file mode 100644
-index 0000000000..80e2b81b49
+index 0000000000..41922fe98e
 --- /dev/null
 +++ b/docs/experiments/E0003-vmapple-tcg-smoke.md
 @@ -0,0 +1,71 @@

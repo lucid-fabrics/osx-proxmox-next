@@ -1,4 +1,4 @@
-From f63e155e01cafdf683e87894a00310eb96bbfd0d Mon Sep 17 00:00:00 2001
+From a8196b9984c4e8c6ae0cd7802b45dfbe1826c2bd Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] perf(arm): host SHA-NI and PSHUFB paths for SHA-256 and
@@ -308,7 +308,7 @@ index 038a2a3439..015575e301 100644
  {
      uint64_t *d = vd + opr_sz;
 diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
-index 8f3ee1da78..382c9b5f0b 100644
+index dc219888cc..7bb8f7c847 100644
 --- a/tests/tcg/aarch64/Makefile.softmmu-target
 +++ b/tests/tcg/aarch64/Makefile.softmmu-target
 @@ -72,6 +72,11 @@ run-semiconsole: semiconsole

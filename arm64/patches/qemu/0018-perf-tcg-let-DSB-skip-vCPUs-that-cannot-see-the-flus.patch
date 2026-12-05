@@ -1,4 +1,4 @@
-From 97397e48c9edce5786da54d65b50184c0cae65c1 Mon Sep 17 00:00:00 2001
+From f8444179ed02531ccd146445b0bc6cbce88b8844 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] perf(tcg): let DSB skip vCPUs that cannot see the flushed
@@ -26,7 +26,7 @@ broken-on-purpose negative control (P80_BC=nowait) for the TLB tests.
  create mode 100644 include/qemu/p80.h
 
 diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
-index b877552062..e44fad21fa 100644
+index 3e36005873..bc468304a7 100644
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
 @@ -18,6 +18,7 @@
@@ -64,7 +64,7 @@ index b877552062..e44fad21fa 100644
      tb = tb_lookup(cpu, s);
      if (tb == NULL) {
          return tcg_code_gen_epilogue;
-@@ -953,8 +954,13 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
+@@ -955,8 +956,13 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
      }
      if (unlikely(cpu_test_interrupt(cpu, ~0)) &&
          !cpu_interrupt_is_inert(cpu)) {
@@ -78,7 +78,7 @@ index b877552062..e44fad21fa 100644
          if (cpu_test_interrupt(cpu, CPU_INTERRUPT_DEBUG)) {
              cpu_reset_interrupt(cpu, CPU_INTERRUPT_DEBUG);
              cpu->exception_index = EXCP_DEBUG;
-@@ -1119,14 +1125,21 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+@@ -1121,14 +1127,21 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                  break;
              }
  
@@ -101,7 +101,7 @@ index b877552062..e44fad21fa 100644
  
                  /*
                   * We add the TB in the virtual pc hash table
-@@ -1168,6 +1181,10 @@ static int cpu_exec_setjmp(CPUState *cpu, SyncClocks *sc)
+@@ -1170,6 +1183,10 @@ static int cpu_exec_setjmp(CPUState *cpu, SyncClocks *sc)
  {
      /* Prepare setjmp context for exception handling. */
      if (unlikely(sigsetjmp(cpu->jmp_env, 0) != 0)) {
@@ -113,7 +113,7 @@ index b877552062..e44fad21fa 100644
      }
  
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
-index 3629b23185..0d07c9fdd4 100644
+index 67b2f55d0c..fbc5ab07da 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -18,6 +18,7 @@
@@ -629,7 +629,7 @@ index 0000000000..0dcb63b184
 +    pthread_once(&p80_once, p80_init_once);
 +}
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 2da75154a1..f399ecce50 100644
+index 27d3a4981d..364e258156 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -39,6 +39,7 @@
@@ -648,7 +648,7 @@ index 2da75154a1..f399ecce50 100644
  #endif
  #ifdef CONFIG_SOFTMMU
      /* Before the code is read, see tb_link_page() */
-@@ -565,6 +567,9 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -564,6 +566,9 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
          tb_pcache_record(cpu, env, tb, &s, phys_pc, host_pc, gen_code_buf,
                           gen_code_size, search_size, 0, true);
      }
@@ -768,7 +768,7 @@ index 0000000000..4911793e20
 +
 +#endif
 diff --git a/system/cpus.c b/system/cpus.c
-index 13497b2f15..18b04b5a2a 100644
+index 5683b6f419..f9df3d0041 100644
 --- a/system/cpus.c
 +++ b/system/cpus.c
 @@ -23,6 +23,7 @@

@@ -1,4 +1,4 @@
-From d32a0779ebf5361fce581cac9f87fbf98e8ee361 Mon Sep 17 00:00:00 2001
+From db2cc6a84d6090888e845a7aa8bfd236713a22ba Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(27on86): install a boot-time sshd and run SMP guests on
