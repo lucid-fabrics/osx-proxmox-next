@@ -65,7 +65,7 @@ check("every md5 in the README is in pins.env or the bench record", not bad, bad
 ref = re.search(r"^# Debian 13: qemu-system-aarch64 ([0-9a-f]{32})", pins, re.M)
 check("pins.env gives the release-v2 md5 and the README quotes it", ref is not None and ref.group(1) in readme, ref and ref.group(1))
 check("the patched head in pins.env is the commit the last patch is cut from",
-      re.search(r"^QEMU_PATCHED_HEAD=([0-9a-f]{40})", pins, re.M).group(1) in open(sorted(glob.glob(os.path.join(HERE, "patches", "qemu", "0027-*.patch")))[0]).readline())
+      re.search(r"^QEMU_PATCHED_HEAD=([0-9a-f]{40})", pins, re.M).group(1) in open(sorted(glob.glob(os.path.join(HERE, "patches", "qemu", "0025-*.patch")))[0]).readline())
 ub = re.search(r"^# translation pack is new\. Ubuntu 26\.04 \(gcc [\d.]+\): qemu-system-aarch64 ([0-9a-f]{32})", pins, re.M)
 check("pins.env records an Ubuntu 26.04 release-v2 md5 and the README quotes it as measured",
       ub is not None and ub.group(1) in readme and "has not been measured yet" not in readme, ub and ub.group(1))

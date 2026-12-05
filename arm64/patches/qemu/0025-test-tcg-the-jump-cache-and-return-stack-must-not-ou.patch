@@ -1,0 +1,506 @@
+From 4339f5c895451ea84d28a11bebc0142dd7806276 Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimmehanna@gmail.com>
+Date: Sat, 5 Dec 2026 10:00:00 -0500
+Subject: [PATCH] test(tcg): the jump cache and return stack must not outlive a
+ mapping
+
+The per-vCPU jump cache and the return address stack are keyed by the
+virtual pc, so they have to be dropped when the same address starts to
+mean another page. jc-alias checks that for the cases the guest hits:
+
+ 1. an ASID switch with no TLBI, then a call to the same VA by BLR, by
+    BR and by ERET to EL0;
+ 2. the same through the return stack (BLR pushes, the callee switches
+    TTBR0, RET must run the new address space's code);
+ 3. a remap followed by TLBI by VA, by ASID, and by range (RVAE1IS,
+    RVALE1IS), with TLBI ALL as the control;
+ 4. a 2 MiB global block remapped and flushed by one 4 KiB slice.
+
+It fails on a tree that keeps the cache across an ASID switch or does not
+clear it on a TLBI range, and passes with the flushes in place.
+---
+ tests/tcg/aarch64/Makefile.softmmu-target |   2 +
+ tests/tcg/aarch64/system/jc-alias.c       | 461 ++++++++++++++++++++++
+ 2 files changed, 463 insertions(+)
+ create mode 100644 tests/tcg/aarch64/system/jc-alias.c
+
+diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
+index 382c9b5..f461482 100644
+--- a/tests/tcg/aarch64/Makefile.softmmu-target
++++ b/tests/tcg/aarch64/Makefile.softmmu-target
+@@ -79,6 +79,8 @@ h1-hostops: CFLAGS+=-march=armv8.2-a+crypto -O2
+ run-h1-hostops: QEMU_OPTS=$(QEMU_BASE_MACHINE) $(QEMU_BASE_ARGS) -kernel
+ # these need secondary vCPUs (TLBI broadcast, cross-vCPU code rewrite)
+ run-asid-retain: QEMU_OPTS=$(QEMU_BASE_MACHINE) -m 512M -smp 4 $(QEMU_BASE_ARGS) -kernel
++# one vCPU is enough: the jump cache and the return stack are per vCPU
++run-jc-alias: QEMU_OPTS=$(QEMU_BASE_MACHINE) -m 512M -smp 1 $(QEMU_BASE_ARGS) -kernel
+ run-indirect-branch: QEMU_OPTS=$(QEMU_BASE_MACHINE) -smp 4 $(QEMU_BASE_ARGS) -kernel
+ run-smc-concurrent: QEMU_OPTS=$(QEMU_BASE_MACHINE) -smp 4 $(QEMU_BASE_ARGS) -kernel
+ # timer reads and interrupts from several vCPUs, and an ERET storm, with no BQL
+diff --git a/tests/tcg/aarch64/system/jc-alias.c b/tests/tcg/aarch64/system/jc-alias.c
+new file mode 100644
+index 0000000..0afec13
+--- /dev/null
++++ b/tests/tcg/aarch64/system/jc-alias.c
+@@ -0,0 +1,461 @@
++/*
++ * Jump cache and return-address-stack aliasing test.
++ *
++ * The per-vCPU jump cache and the return address stack (RAS) are keyed by
++ * the virtual pc.  A translation block found there may therefore be used
++ * only while the virtual address still maps to the page the block was
++ * translated from.  This test makes the same virtual address mean another
++ * page and checks that the next call runs the new code:
++ *
++ *  1. Two ASIDs map one VA to code returning 1 and 2.  Switch TTBR0 with no
++ *     TLBI and call the VA again: with BLR, with BR, and by ERET to EL0.
++ *  2. The same through the RAS: BLR pushes the return address, the callee
++ *     switches TTBR0, and RET must land in the new address space's code.
++ *  3. Remap one VA from page C1 to page C2 and invalidate it by VA, by ASID
++ *     and by range (TLBI RVAE1IS over two pages).  The next call must run
++ *     C2.  The by-VA and by-ASID forms are the controls.
++ *  4. A 2 MiB global block of code remapped to another block, invalidated
++ *     by the VA or the range of one 4 KiB slice, then a call into another
++ *     slice.
++ *
++ * Copyright (c) 2026 Snapintosh contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include <stdint.h>
++#include <minilib.h>
++
++#define REGION_VA   0x80000000ull       /* L1 index 2, per ASID */
++#define PG(i)       (REGION_VA + (uint64_t)(i) * 4096)
++#define P_CODE      1                   /* case 1 BLR/BR code */
++#define P_EL0       2                   /* case 1 EL0 code */
++#define P_RAS       3                   /* case 2: BLR at its last word */
++#define P_RAS_RET   4                   /* case 2: the return address page */
++#define P_K0        5                   /* case 3, two pages */
++#define P_K1        6
++#define GLOBAL_L1   3                   /* L1 index 3, shared by both ASIDs */
++#define BLK_VA      (0xc0000000ull + (10ull << 21))
++#define BLK_SIZE    (2ull << 20)
++#define BLK_PA(v)   (0x50000000ull + (uint64_t)(v) * BLK_SIZE)
++
++#define PTE_PAGE    0x3ull
++#define PTE_AF      (1ull << 10)
++#define PTE_SH_IS   (3ull << 8)
++#define PTE_NG      (1ull << 11)
++#define PTE_RDONLY  (1ull << 7)
++#define PTE_AP_EL0  (1ull << 6)
++
++#define INSN_MOV(v) (0xd2800000u | ((uint32_t)(v) << 5))   /* mov x0, #v */
++#define INSN_RET    0xd65f03c0u
++#define INSN_SVC    0xd4000001u                            /* svc #0 */
++#define INSN_BLR_X1 0xd63f0020u
++#define INSN_BR_X27 0xd61f0360u
++
++#define ROUNDS      300
++
++static uint64_t l1[2][512] __attribute__((aligned(4096)));
++static uint64_t l2[2][512] __attribute__((aligned(4096)));
++static uint64_t l3[2][512] __attribute__((aligned(4096)));
++static uint64_t l2g[512] __attribute__((aligned(4096)));
++
++static uint8_t code_pg[2][4096] __attribute__((aligned(4096)));
++static uint8_t el0_pg[2][4096] __attribute__((aligned(4096)));
++static uint8_t ras_pg[2][4096] __attribute__((aligned(4096)));
++static uint8_t rasret_pg[2][4096] __attribute__((aligned(4096)));
++/* case 3: version v of page n returns 3 + v */
++static uint8_t k_pg[2][2][4096] __attribute__((aligned(4096)));
++
++uint64_t saved_vbar;
++uint64_t el0_resume;
++static uint64_t rng_state = 0x9e3779b97f4a7c15ull;
++
++static uint32_t rnd(void)
++{
++    uint64_t x = rng_state;
++
++    x ^= x << 13;
++    x ^= x >> 7;
++    x ^= x << 17;
++    rng_state = x;
++    return x >> 32;
++}
++
++static uint64_t ttbr_for(int asid)
++{
++    return ((uint64_t)asid << 48) | (uint64_t)l1[asid - 1];
++}
++
++static void set_ttbr(int asid)
++{
++    asm volatile("msr ttbr0_el1, %0\n\tisb" :: "r" (ttbr_for(asid)) : "memory");
++}
++
++static uint64_t pte_ng(const void *page)
++{
++    return (uint64_t)page | PTE_PAGE | PTE_AF | PTE_SH_IS | PTE_NG;
++}
++
++static void sync_icache(void *p, int len)
++{
++    for (uint8_t *q = p; q < (uint8_t *)p + len; q += 16) {
++        asm volatile("dc cvau, %0\n\tic ivau, %0" :: "r" (q) : "memory");
++    }
++    asm volatile("dsb ish\n\tisb" ::: "memory");
++}
++
++static void put_code(void *page, int off, uint32_t a, uint32_t b)
++{
++    uint32_t *w = (uint32_t *)((uint8_t *)page + off);
++
++    w[0] = a;
++    w[1] = b;
++    sync_icache(w, 8);
++}
++
++static uint64_t call_blr(uint64_t va)
++{
++    uint64_t (*fn)(void) = (uint64_t (*)(void))va;
++
++    return fn();
++}
++
++static uint64_t call_br(uint64_t va)
++{
++    register uint64_t r asm("x0");
++
++    asm volatile("adr x30, 1f\n\tbr %1\n1:"
++                 : "=r" (r) : "r" (va) : "x30", "memory");
++    return r;
++}
++
++/*
++ * A call through the RAS: the code at the last word of page P_RAS does
++ * "blr x1", which pushes the first address of page P_RAS_RET.  The callee
++ * (x1) returns there, switching TTBR0 to x2 first if x2 is not 0.  The
++ * code at P_RAS_RET is "mov x0, #asid; br x27", x27 being the way back.
++ */
++uint64_t ras_probe(uint64_t entry, uint64_t cb, uint64_t ttbr);
++void ras_cb_plain(void);
++void ras_cb_switch(void);
++asm(".text\n"
++    ".global ras_probe\n"
++    "ras_probe:\n"
++    "    stp x29, x30, [sp, #-32]!\n"
++    "    stp x27, x28, [sp, #16]\n"
++    "    mov x16, x0\n"
++    "    mov x0, #0\n"
++    "    adr x27, 2f\n"
++    "    br x16\n"
++    "2:  ldp x27, x28, [sp, #16]\n"
++    "    ldp x29, x30, [sp], #32\n"
++    "    ret\n"
++    ".global ras_cb_plain\n"
++    "ras_cb_plain:\n"
++    "    ret\n"
++    ".global ras_cb_switch\n"
++    "ras_cb_switch:\n"
++    "    msr ttbr0_el1, x2\n"
++    "    isb\n"
++    "    ret\n");
++
++/*
++ * Vectors for the ERET to EL0 case.  The EL0 code ends with SVC; the
++ * handler returns to el0_resume at EL1h with the EL0 result still in x0.
++ * Anything else goes to the boot code's table (saved_vbar).
++ */
++asm(".text\n"
++    ".macro jv off\n"
++    "    .balign 128\n"
++    "    adrp x16, saved_vbar\n"
++    "    ldr x16, [x16, :lo12:saved_vbar]\n"
++    "    add x16, x16, #\\off\n"
++    "    br x16\n"
++    ".endm\n"
++    ".balign 2048\n"
++    "jc_vectors:\n"
++    "    jv 0x000\n    jv 0x080\n    jv 0x100\n    jv 0x180\n"
++    "    jv 0x200\n    jv 0x280\n    jv 0x300\n    jv 0x380\n"
++    "    .balign 128\n"
++    "    adrp x16, el0_resume\n"
++    "    ldr x16, [x16, :lo12:el0_resume]\n"
++    "    msr elr_el1, x16\n"
++    "    mov x16, #0x3c5\n"
++    "    msr spsr_el1, x16\n"
++    "    eret\n"
++    "    jv 0x480\n    jv 0x500\n    jv 0x580\n"
++    "    jv 0x600\n    jv 0x680\n    jv 0x700\n    jv 0x780\n");
++extern char jc_vectors[];
++
++static uint64_t call_el0(uint64_t va)
++{
++    register uint64_t r asm("x0") = va;
++
++    asm volatile("adr x16, 1f\n\t"
++                 "adrp x17, el0_resume\n\t"
++                 "str x16, [x17, :lo12:el0_resume]\n\t"
++                 "msr elr_el1, x0\n\t"
++                 "msr spsr_el1, xzr\n\t"
++                 "eret\n"
++                 "1:"
++                 : "+r" (r) :: "x16", "x17", "memory");
++    return r;
++}
++
++static void setup_tables(void)
++{
++    uint64_t mmu_ttbr;
++    uint64_t *boot_ttb;
++
++    asm volatile("mrs %0, ttbr0_el1" : "=r" (mmu_ttbr));
++    boot_ttb = (uint64_t *)(mmu_ttbr & 0x0000fffffffff000ull);
++    asm volatile("mrs %0, vbar_el1" : "=r" (saved_vbar));
++
++    l2g[10] = BLK_PA(0) | 1 | PTE_AF | PTE_SH_IS;
++    for (int a = 0; a < 2; a++) {
++        int asid = a + 1;
++
++        for (int i = 0; i < 512; i++) {
++            l1[a][i] = boot_ttb[i];
++        }
++        l1[a][(REGION_VA >> 30) & 0x1ff] = (uint64_t)l2[a] | 3;
++        l2[a][0] = (uint64_t)l3[a] | 3;
++        l1[a][GLOBAL_L1] = (uint64_t)l2g | 3;
++
++        /* case 1: "mov x0, #asid; ret" */
++        put_code(code_pg[a], 0, INSN_MOV(asid), INSN_RET);
++        l3[a][P_CODE] = pte_ng(code_pg[a]);
++        /* case 1, EL0: "mov x0, #asid; svc #0", readable and runnable at EL0 */
++        put_code(el0_pg[a], 0, INSN_MOV(asid), INSN_SVC);
++        l3[a][P_EL0] = pte_ng(el0_pg[a]) | PTE_AP_EL0 | PTE_RDONLY;
++        /* case 2 */
++        ((uint32_t *)ras_pg[a])[1023] = INSN_BLR_X1;
++        sync_icache(ras_pg[a], 4096);
++        put_code(rasret_pg[a], 0, INSN_MOV(asid), INSN_BR_X27);
++        l3[a][P_RAS] = pte_ng(ras_pg[a]);
++        l3[a][P_RAS_RET] = pte_ng(rasret_pg[a]);
++    }
++    /* case 3, ASID 1 only */
++    for (int v = 0; v < 2; v++) {
++        for (int n = 0; n < 2; n++) {
++            put_code(k_pg[v][n], 0, INSN_MOV(3 + v), INSN_RET);
++        }
++    }
++    l3[0][P_K0] = pte_ng(k_pg[0][0]);
++    l3[0][P_K1] = pte_ng(k_pg[0][1]);
++    /* case 4: "mov x0, #201 + v; ret" at slices 5 and 9 of both blocks */
++    set_ttbr(1);
++    asm volatile("dsb ishst\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::: "memory");
++    for (int v = 0; v < 2; v++) {
++        l2g[10] = BLK_PA(v) | 1 | PTE_AF | PTE_SH_IS;
++        asm volatile("dsb ishst\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::: "memory");
++        for (int sl = 5; sl <= 9; sl += 4) {
++            put_code((void *)(BLK_VA + sl * 4096ull), 0, INSN_MOV(201 + v),
++                     INSN_RET);
++        }
++    }
++    l2g[10] = BLK_PA(0) | 1 | PTE_AF | PTE_SH_IS;
++    asm volatile("dsb ishst\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::: "memory");
++}
++
++/* ---- case 1 ---- */
++
++static int case_switch(int mode)
++{
++    int bad = 0;
++    int asid = 1;
++    uint64_t va = PG(mode == 2 ? P_EL0 : P_CODE);
++
++    set_ttbr(1);
++    for (int r = 0; r < ROUNDS; r++) {
++        int warm = 1 + rnd() % 3;
++
++        /* fill the jump cache under the current ASID */
++        for (int i = 0; i < warm; i++) {
++            (void)(mode == 0 ? call_blr(va) : mode == 1 ? call_br(va)
++                                                         : call_el0(va));
++        }
++        asid = 3 - asid;
++        set_ttbr(asid);
++        uint64_t got = mode == 0 ? call_blr(va) : mode == 1 ? call_br(va)
++                                                            : call_el0(va);
++        if (got != (uint64_t)asid) {
++            bad++;
++        }
++    }
++    return bad;
++}
++
++/* ---- case 2 ---- */
++
++static int case_ras(void)
++{
++    int bad = 0;
++    int asid = 1;
++    uint64_t entry = PG(P_RAS) + 4092;
++
++    set_ttbr(1);
++    for (int r = 0; r < ROUNDS; r++) {
++        int warm = 1 + rnd() % 3;
++
++        for (int i = 0; i < warm; i++) {
++            if (ras_probe(entry, (uint64_t)ras_cb_plain, 0) != (uint64_t)asid) {
++                bad++;
++            }
++        }
++        /* the callee switches the ASID, then returns to the pushed address */
++        int next = 3 - asid;
++        uint64_t got = ras_probe(entry, (uint64_t)ras_cb_switch,
++                                 ttbr_for(next));
++
++        if (got != (uint64_t)next) {
++            bad++;
++        }
++        asid = next;
++    }
++    return bad;
++}
++
++/* ---- case 3 ---- */
++
++static void tlbi_k(int form, int asid)
++{
++    uint64_t a = (uint64_t)asid << 48;
++    uint64_t p0 = PG(P_K0) >> 12;
++    /* TG = 4 KiB, SCALE 0, NUM 0: two pages from the base */
++    uint64_t range = a | (1ull << 46) | p0;
++
++    asm volatile("dsb ishst" ::: "memory");
++    switch (form) {
++    case 0:
++        asm volatile("tlbi vae1is, %0" :: "r" (a | p0) : "memory");
++        asm volatile("tlbi vae1is, %0" :: "r" (a | (p0 + 1)) : "memory");
++        break;
++    case 1:
++        asm volatile("tlbi aside1is, %0" :: "r" (a) : "memory");
++        break;
++    case 2:
++        asm volatile("tlbi rvae1is, %0" :: "r" (range) : "memory");
++        break;
++    case 3:
++        asm volatile("tlbi rvale1is, %0" :: "r" (range) : "memory");
++        break;
++    default:
++        asm volatile("tlbi vmalle1is" ::: "memory");
++        break;
++    }
++    asm volatile("dsb ish\n\tisb" ::: "memory");
++}
++
++#define K_FORMS 5
++static int k_bad[K_FORMS];
++
++static int case_remap(void)
++{
++    int bad = 0;
++
++    set_ttbr(1);
++    for (int r = 0; r < ROUNDS; r++) {
++        int form = r % K_FORMS;
++        int ver = (r / K_FORMS) & 1 ? 0 : 1;   /* what we remap to */
++        int cur = !ver;
++
++        l3[0][P_K0] = pte_ng(k_pg[cur][0]);
++        l3[0][P_K1] = pte_ng(k_pg[cur][1]);
++        tlbi_k(4, 1);
++        for (int i = 0; i < 3; i++) {
++            (void)call_blr(PG(P_K0));
++            (void)call_br(PG(P_K1));
++        }
++        l3[0][P_K0] = pte_ng(k_pg[ver][0]);
++        l3[0][P_K1] = pte_ng(k_pg[ver][1]);
++        asm volatile("dsb ishst" ::: "memory");
++        tlbi_k(form, 1);
++        if (call_blr(PG(P_K0)) != (uint64_t)(3 + ver)) {
++            bad++;
++            k_bad[form]++;
++        }
++        if (call_br(PG(P_K1)) != (uint64_t)(3 + ver)) {
++            bad++;
++            k_bad[form]++;
++        }
++    }
++    l3[0][P_K0] = pte_ng(k_pg[0][0]);
++    l3[0][P_K1] = pte_ng(k_pg[0][1]);
++    tlbi_k(4, 1);
++    return bad;
++}
++
++/* ---- case 4 ---- */
++
++static int case_block(void)
++{
++    int bad = 0;
++
++    set_ttbr(1);
++    for (int r = 0; r < ROUNDS; r++) {
++        int ver = r & 1;
++        uint64_t sl1 = (BLK_VA + 0x1000) >> 12;
++        uint64_t range = (1ull << 46) | sl1;
++
++        (void)call_blr(BLK_VA + 5 * 4096ull);
++        (void)call_blr(BLK_VA + 9 * 4096ull);
++        l2g[10] = BLK_PA(ver) | 1 | PTE_AF | PTE_SH_IS;
++        asm volatile("dsb ishst" ::: "memory");
++        switch ((r >> 1) % 4) {
++        case 0:
++            asm volatile("tlbi vae1is, %0" :: "r" (sl1) : "memory");
++            break;
++        case 1:
++            asm volatile("tlbi vale1is, %0" :: "r" (sl1) : "memory");
++            break;
++        case 2:
++            asm volatile("tlbi rvae1is, %0" :: "r" (range) : "memory");
++            break;
++        default:
++            asm volatile("tlbi vaae1is, %0" :: "r" (sl1) : "memory");
++            break;
++        }
++        asm volatile("dsb ish\n\tisb" ::: "memory");
++        if (call_blr(BLK_VA + 5 * 4096ull) != (uint64_t)(201 + ver) ||
++            call_blr(BLK_VA + 9 * 4096ull) != (uint64_t)(201 + ver)) {
++            bad++;
++        }
++    }
++    l2g[10] = BLK_PA(0) | 1 | PTE_AF | PTE_SH_IS;
++    asm volatile("dsb ishst\n\ttlbi vmalle1is\n\tdsb ish\n\tisb" ::: "memory");
++    return bad;
++}
++
++int main(void)
++{
++    int bad = 0, n;
++
++    ml_printf("jump cache alias test\n");
++    setup_tables();
++
++    n = case_switch(0);
++    ml_printf("case 1 BLR (switch ASID, no TLBI): %d stale\n", n);
++    bad += n;
++    n = case_switch(1);
++    ml_printf("case 1 BR (switch ASID, no TLBI): %d stale\n", n);
++    bad += n;
++    asm volatile("msr vbar_el1, %0\n\tisb" :: "r" (jc_vectors) : "memory");
++    n = case_switch(2);
++    asm volatile("msr vbar_el1, %0\n\tisb" :: "r" (saved_vbar) : "memory");
++    ml_printf("case 1 ERET to EL0 (switch ASID, no TLBI): %d stale\n", n);
++    bad += n;
++    n = case_ras();
++    ml_printf("case 2 RET through the return stack (switch ASID): %d stale\n",
++              n);
++    bad += n;
++    n = case_remap();
++    ml_printf("case 3 remap + TLBI (VA %d, ASID %d, RVAE1IS %d, RVALE1IS %d, "
++              "ALL control %d): %d stale\n",
++              k_bad[0], k_bad[1], k_bad[2], k_bad[3], k_bad[4], n);
++    bad += n;
++    n = case_block();
++    ml_printf("case 4 slice of a 2 MiB block: %d stale\n", n);
++    bad += n;
++    ml_printf(bad ? "FAILED\n" : "OK\n");
++    return bad != 0;
++}
