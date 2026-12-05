@@ -115,6 +115,12 @@ class Arm64Config:
         return self.source_url.replace("{ref}", self.source_ref)
 
 
+def _affinity_issues(affinity: str) -> list[str]:
+    if not affinity or (_AFFINITY_RE.fullmatch(affinity) and parse_cpu_list(affinity)):
+        return []
+    return ["CPU affinity must be a list like 0-15 or 0-7,16 (CPU numbers and ranges)."]
+
+
 def validate_arm64_config(config: Arm64Config) -> list[str]:
     issues: list[str] = []
     if not MIN_VMID <= config.vmid <= MAX_VMID:
@@ -125,8 +131,7 @@ def validate_arm64_config(config: Arm64Config) -> list[str]:
         issues.append("Storage target must be alphanumeric, hyphens, underscores only.")
     if config.cores < MIN_CORES:
         issues.append(f"At least {MIN_CORES} CPU cores are required.")
-    if config.affinity and not (_AFFINITY_RE.fullmatch(config.affinity) and parse_cpu_list(config.affinity)):
-        issues.append("CPU affinity must be a list like 0-15 or 0-7,16 (CPU numbers and ranges).")
+    issues += _affinity_issues(config.affinity)
     if config.memory_mb < MIN_MEMORY_MB:
         issues.append(f"At least {MIN_MEMORY_MB} MB RAM is required.")
     if config.disk_gb < MIN_DISK_GB:

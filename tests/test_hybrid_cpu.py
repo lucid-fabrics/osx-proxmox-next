@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from arm64_fakes import REF, SHA
-from hybrid_fixtures import CASES, freq, make_sysfs
+from hybrid_fixtures import CASES, make_sysfs
 from osx_proxmox_next import hybrid_cpu
 from osx_proxmox_next.arm64 import Arm64Config, validate_arm64_config
 from osx_proxmox_next.arm64_planner import build_arm64_plan, runner_cpu

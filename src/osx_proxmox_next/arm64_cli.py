@@ -84,7 +84,8 @@ def _config(args: argparse.Namespace) -> Arm64Config:
     if args.ssh_key_file:
         key = Path(args.ssh_key_file).read_text(encoding="utf-8").strip()
     return Arm64Config(
-        vmid=args.vmid, name=args.name, storage=args.storage, cores=DEFAULT_CORES if args.cores is None else args.cores, memory_mb=args.memory,
+        vmid=args.vmid, name=args.name, storage=args.storage, cores=DEFAULT_CORES if args.cores is None else args.cores,
+        memory_mb=args.memory,
         disk_gb=args.disk, bridge=args.bridge, vlan=args.vlan, cpu_units=args.cpuunits, ssh_public_key=key,
         gpu_pci=args.gpu_pci, source_url=args.source_url, source_ref=args.source_ref,
         source_sha256=args.source_sha256, renderer_url=args.renderer_url, renderer_sha256=args.renderer_sha256,
