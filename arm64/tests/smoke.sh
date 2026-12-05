@@ -8,7 +8,7 @@ export SNAPINTOSH_HOME=$T/home XDG_CONFIG_HOME=$T/cfg
 fail=0
 t() { local name=$1; shift; if "$@" >"$T/out" 2>&1; then echo "pass  $name"; else echo "FAIL  $name"; sed 's/^/      /' "$T/out" | head -20; fail=1; fi; }
 
-t shellcheck shellcheck -x -P "$HERE" "$S" "$HERE/tests/smoke.sh"
+t shellcheck shellcheck -x -P "$HERE" "$S" "$HERE/tests/smoke.sh" "$HERE/tests/tcg-system.sh"
 t shellcheck-guest shellcheck -s sh "$HERE/lib/guest/apply-sshd-interactive.sh"
 t vkparse-radv bash -c "python3 -I '$HERE/lib/vkparse.py' VK_EXT_fragment_shader_interlock VK_EXT_external_memory_host < '$HERE/tests/fixtures/vulkaninfo-radv.txt' | grep -q '0x1002	\$'"
 t vkparse-anv bash -c "python3 -I '$HERE/lib/vkparse.py' VK_EXT_fragment_shader_interlock VK_EXT_external_memory_host < '$HERE/tests/fixtures/vulkaninfo-anv.txt' | grep -q '0x8086	\$'"
@@ -25,9 +25,11 @@ t fetch-dry bash -c "SNAPINTOSH_DRY=1 '$S' fetch | grep -q 'UniversalMac_27.0_26
 t fetch-dry-26b131 bash -c "SNAPINTOSH_DRY=1 '$S' fetch --build 26B131 2>&1 | grep -q 'UniversalMac_27.2.1_26B131'"
 t fetch-bad-build bash -c "! SNAPINTOSH_DRY=1 '$S' fetch --build 26X999"
 t pins-sha bash -c ". '$HERE/pins.env'; [ \${#IPSW_26A428_SHA256} -eq 64 ] && [ \${#IPSW_26B131_SHA256} -eq 64 ] && [ \${#QEMU_REF} -eq 40 ] && [ \${#AMBROSIA_REF} -eq 40 ] && [ -z \"\$(echo \$QEMU_REF | tr -d 0-9a-f)\" ]"
-t pins-release-v2 bash -c ". '$HERE/pins.env'; [ \"\$QEMU_REF\" = 84f07211cc5b4fc6a371559bf8a5de4fb068e648 ] && [ \"\$QEMU_PATCHED_HEAD\" = ea1a9eae5ce1146c28f4b247ed85d6bb0dcfd397 ] && [ \$(ls '$HERE'/patches/qemu/*.patch | wc -l) -eq 27 ] && grep -q b76aaa86593b9ac0997e193b11c5bfdf '$HERE/pins.env' && grep -q 'P102_BQLSPIN' '$HERE/patches/qemu/0024'*.patch && grep -q 'P102_BQLSPIN' '$HERE/README.md'"
-t pins-patch-head bash -c ". '$HERE/pins.env'; head -1 '$HERE'/patches/qemu/0027-*.patch | grep -q \"^From \$QEMU_PATCHED_HEAD \""
-t pins-patch-series bash -c "n=0; for f in '$HERE'/patches/qemu/*.patch; do n=\$((n+1)); case \$(basename \$f) in \$(printf %04d \$n)-*) ;; *) exit 1 ;; esac; done; [ \$n -eq 27 ]"
+t pins-release-v2 bash -c ". '$HERE/pins.env'; [ \"\$QEMU_REF\" = 84f07211cc5b4fc6a371559bf8a5de4fb068e648 ] && [ \"\$QEMU_PATCHED_HEAD\" = 4339f5c895451ea84d28a11bebc0142dd7806276 ] && [ \$(ls '$HERE'/patches/qemu/*.patch | wc -l) -eq 25 ] && grep -q 2b605b728a1bc164776decf7feb785fc '$HERE/pins.env' && grep -q 'P102_BQLSPIN' '$HERE/patches/qemu/0024'*.patch && grep -q 'P102_BQLSPIN' '$HERE/README.md'"
+t pins-patch-head bash -c ". '$HERE/pins.env'; head -1 '$HERE'/patches/qemu/0025-*.patch | grep -q \"^From \$QEMU_PATCHED_HEAD \""
+t pins-patch-series bash -c "n=0; for f in '$HERE'/patches/qemu/*.patch; do n=\$((n+1)); case \$(basename \$f) in \$(printf %04d \$n)-*) ;; *) exit 1 ;; esac; done; [ \$n -eq 25 ]"
+# the bare-metal TCG tests that catch a translation reused after its mapping changed: in the series, and run by tcg-system.sh
+t tcg-system-wired bash -c "bash -n '$HERE/tests/tcg-system.sh' && grep -q 'system/asid-retain.c' '$HERE'/patches/qemu/0008-*.patch && grep -q 'system/jc-alias.c' '$HERE'/patches/qemu/0025-*.patch && grep -q 'asid-retain|' '$HERE/tests/tcg-system.sh' && grep -q 'jc-alias|' '$HERE/tests/tcg-system.sh' && ! grep -q 'TB_JMP_CACHE_BITS 16' '$HERE'/patches/qemu/*.patch"
 t pins-m2b-series bash -c ". '$HERE/pins.env'; [ \"\$QEMU_M2B_SERIES\" = patches/qemu-m2b ] && [ \${#QEMU_M2B_PATCHED_HEAD} -eq 40 ] && [ \$(ls '$HERE'/patches/qemu-m2b/*.patch | wc -l) -eq 3 ] && head -1 '$HERE'/patches/qemu-m2b/0003-*.patch | grep -q \"^From 0057571713db36c78e80fa74b780146c33a6b60b \""
 t ambrosia-patches bash -c "[ \$(ls '$HERE'/patches/ambrosia/*.patch | wc -l) -eq 3 ]"
 t build-deps bash -c "'$S' build --deps | grep -q libslirp-dev"
