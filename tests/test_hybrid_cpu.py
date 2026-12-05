@@ -176,7 +176,7 @@ def test_the_runner_doctor_reports_an_unpinned_oversized_runner_and_the_exact_fi
     (check,) = run_doctor(310, adapter=FakeAdapter(runner_config()))
     assert check.severity == Severity.WARN
     assert check.fix == "qm set 310 --affinity 0-15 --cores 16"
-    assert "not pinned to the fast cores" in check.message and "24 cores for 16 fast threads" in check.message
+    assert "not pinned to the fast cores" in check.message and "24 vCPUs for 16 fast threads" in check.message
     assert "Nothing was changed" in check.message
 
 
@@ -253,3 +253,16 @@ def test_no_taskset_means_no_pin(tmp_path):
     env = {"PATH": "/nonexistent", "SNAPINTOSH_SYSFS": str(root)}
     out = subprocess.run(["/bin/bash", "-c", f'. "{BASH_LIB}"; hybrid_pin_cpus'], capture_output=True, text=True, env=env, timeout=30)
     assert out.stdout == ""
+
+
+def test_the_doctor_counts_sockets_and_a_reversed_affinity_is_refused():
+    assert runner_cpu_fix({"cores": "8", "sockets": "2", "affinity": "0-7"}, 5, list(range(8))) == (
+        "has 16 vCPUs for 8 fast threads", "qm set 5 --cores 8 --sockets 1")
+    assert runner_cpu_fix({"cores": "6", "affinity": "0-7,16"}, 5, list(range(8)) + [16]) == ("", "")
+    assert any("affinity" in i for i in validate_arm64_config(cfg(affinity="9-3")))
+
+
+def test_a_mistyped_fast_list_pins_nothing_and_the_floor_matches(tmp_path):
+    from osx_proxmox_next.arm64 import MIN_CORES
+    assert bash_call("hybrid_pin_cpus", tmp_path, allowed=None, SNAPINTOSH_FAST_CPUS="zz") == ""
+    assert hybrid_cpu.MIN_FAST >= MIN_CORES

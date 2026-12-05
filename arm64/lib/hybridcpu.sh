@@ -37,7 +37,7 @@ _hy_format() {
 }
 
 hybrid_fast_cpus() {
-  local root=${1:-/sys} cpu_dir online c leaf speeds found="" core atom fast="" slow=""
+  local root=${1:-/sys} cpu_dir online c v leaf speeds found="" core atom fast="" slow=""
   cpu_dir=$root/devices/system/cpu
   online=$(_hy_expand "$(_hy_read "$cpu_dir/online")")
   if [ -z "${online// /}" ]; then
@@ -84,9 +84,10 @@ hybrid_fast_cpus() {
 # (tests, odd hosts). The set is cut down to the CPUs this process may use (taskset, a cpuset, a container), so pinning never widens
 # what the user allowed; under 4 left means no pin. Inside a VM the layout is invisible, so this is nothing and nothing changes.
 hybrid_pin_cpus() {
-  local fast allowed c keep=""
+  local fast allowed c v keep=""
   [ "${SNAPINTOSH_HYBRID:-1}" != 0 ] || return 0
   if [ -n "${SNAPINTOSH_FAST_CPUS+x}" ]; then fast=$SNAPINTOSH_FAST_CPUS; else fast=$(hybrid_fast_cpus "${SNAPINTOSH_SYSFS:-/sys}"); fi
+  fast=$(_hy_format "$(_hy_expand "$fast")")
   [ -n "$fast" ] || return 0
   command -v taskset >/dev/null 2>&1 || return 0
   allowed=$(_hy_expand "$(awk '/^Cpus_allowed_list:/ { print $2 }' "${SNAPINTOSH_PROC_STATUS:-/proc/self/status}" 2>/dev/null)")

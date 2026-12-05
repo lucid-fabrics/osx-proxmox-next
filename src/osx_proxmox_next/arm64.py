@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .hybrid_cpu import parse_cpu_list
+
 __all__ = [
     "ARM64_LABEL", "ARM64_TAG", "DEBIAN_IMAGE_URL", "DEBIAN_SUMS_URL", "DEFAULT_SOURCE_REF", "DEFAULT_SOURCE_SHA256",
     "DEFAULT_SOURCE_URL", "Arm64Config", "KEY_DIR",
@@ -123,7 +125,7 @@ def validate_arm64_config(config: Arm64Config) -> list[str]:
         issues.append("Storage target must be alphanumeric, hyphens, underscores only.")
     if config.cores < MIN_CORES:
         issues.append(f"At least {MIN_CORES} CPU cores are required.")
-    if config.affinity and not _AFFINITY_RE.fullmatch(config.affinity):
+    if config.affinity and not (_AFFINITY_RE.fullmatch(config.affinity) and parse_cpu_list(config.affinity)):
         issues.append("CPU affinity must be a list like 0-15 or 0-7,16 (CPU numbers and ranges).")
     if config.memory_mb < MIN_MEMORY_MB:
         issues.append(f"At least {MIN_MEMORY_MB} MB RAM is required.")

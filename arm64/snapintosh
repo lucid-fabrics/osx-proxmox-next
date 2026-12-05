@@ -1946,7 +1946,7 @@ launch() {
   if [ "$DRY" = 1 ]; then
     echo "mode=$MODE fw=$FW gpu=$gpu${VK_ICD_FILENAMES:+ ICD=$VK_ICD_FILENAMES} cpus=$CPUS ram=$RAM golden=$base${pin_cpus:+ pin=$pin_cpus}"
     echo "env: SNAP_IOFENCE_PATCH=$SNAP_IOFENCE_PATCH LP_NUM_THREADS=$LP_NUM_THREADS REIMS_VGPU_WINDOW=0 M2V_INPLACE_RT=$M2V_INPLACE_RT REIMS_VGPU_LOG=$REIMS_VGPU_LOG"
-    printf '%q ' "${cmd[@]}"; echo
+    printf '%q ' "${pin[@]}" "${cmd[@]}"; echo
     return 0
   fi
 

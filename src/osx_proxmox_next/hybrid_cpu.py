@@ -4,7 +4,7 @@ Emulated vCPUs wait on each other all the time (TLB shootdowns, barriers, locks)
 core drags the whole guest. The rule, mirrored in bash by arm64/lib/hybridcpu.sh (both run against the same fixtures):
 
 1. Intel hybrid: /sys/devices/cpu_core/cpus and /sys/devices/cpu_atom/cpus both exist: the fast set is cpu_core.
-2. Otherwise a per-CPU speed splits the online CPUs: cpu_capacity, or cpufreq/cpuinfo_max_freq when no CPU has a
+2. Otherwise a per-CPU speed splits the online CPUs: cpu_capacity, or cpufreq/cpuinfo_max_freq when some online CPU has no
    capacity. The speeds are sorted and cut at the widest gap. The cut counts only when the faster side's slowest CPU
    is at least HYBRID_GAP times the slower side's fastest. AMD's "preferred core" ranking on a homogeneous chip
    spreads max frequency by roughly 10 % (a few hundred MHz between the best and the worst core of a 9950X), so 1.25
@@ -132,10 +132,11 @@ def runner_cpu_fix(cfg: dict[str, str], vmid: int, fast: list[int]) -> tuple[str
     if not allowed or not allowed <= set(fast):
         problems.append("is not pinned to the fast cores" if not allowed else "may run on the slow cores")
         args += f" --affinity {fast_list}"
-    cores = cfg.get("cores", "")
-    if cores.isascii() and cores.isdigit() and int(cores) > len(fast):
-        problems.append(f"has {cores} cores for {len(fast)} fast threads")
-        args += f" --cores {len(fast)}"
+    cores, sockets = cfg.get("cores", ""), cfg.get("sockets", "1")
+    total = int(cores) * int(sockets) if cores.isascii() and cores.isdigit() and sockets.isascii() and sockets.isdigit() else 0
+    if total > len(fast):
+        problems.append(f"has {total} vCPUs for {len(fast)} fast threads")
+        args += f" --cores {len(fast)}" + (" --sockets 1" if sockets != "1" else "")
     if not problems:
         return "", ""
     return " and ".join(problems), f"qm set {vmid}{args}"

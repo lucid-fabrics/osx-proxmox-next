@@ -112,6 +112,16 @@ window drag               about 15 frames per second
 
 On 6 shared threads expect roughly three times slower (Dock about 196 s, drag about 7 fps). A GPU helps only a little: the emulated CPU is the bottleneck. See `arm64/README.md` for the full tables and how they were measured.
 
+## Hosts with fast and slow cores
+
+Some CPUs mix fast cores with slow ones: Intel 12th generation and newer (P-cores and E-cores) and AMD parts that pair Zen 5 with Zen 5c cores. The emulated vCPUs wait on each other all the time, so one vCPU on a slow core holds the whole guest back, and random placement also makes boot times jump around.
+
+On such a host `arm64 plan` and `arm64 apply` pin the runner VM to the fast threads (`qm set <vmid> --affinity 0-15` on an i9-13980HX) and never default the runner above their count. The plan says so in one line. A `--cores` or `--affinity` you pass is used as given, and `--no-hybrid-pin` turns it all off. A host with one kind of core is unchanged.
+
+A runner you made earlier is not touched. `osx-next-cli doctor --vmid <runner>` reports one that is unpinned or larger than the fast threads and prints the exact `qm set` line; run it, then stop and start the VM. Inside the runner the layout is invisible, so the pinning has to happen on the Proxmox side. If you run `snapintosh` straight on a Linux host that has both kinds of cores, it pins QEMU to the fast threads itself and sizes the guest from them (`SNAPINTOSH_HYBRID=0` turns that off; `snapintosh check-host` shows what it found).
+
+How a host is judged: on Intel hybrid chips the kernel lists the P-cores and E-cores separately. Elsewhere the per-CPU `cpu_capacity` or maximum frequency is sorted and cut at its widest gap, and only a gap of 25 percent or more counts. AMD's "preferred core" ranking on a normal chip spreads the maximum frequency by about 10 percent, so it is left alone; Zen 5 against Zen 5c is about 50 percent apart. Fewer than 4 fast threads is treated as not hybrid.
+
 ## Known issues
 
 - On a host with few or weak cores (6 to 8) the first Safari launch of a boot can loop through "A problem repeatedly occurred" for 2 to 5 minutes before it settles. It is not a crash of the emulator. Wait it out.
@@ -128,7 +138,7 @@ osx-next-cli status --vmid 478
 osx-next-cli arm64 uninstall --vmid 478 --execute
 ```
 
-Useful options: `--cores`, `--memory`, `--disk`, `--bridge`, `--vlan`, `--cpuunits`, `--ssh-key-file`, `--gpu-pci`.
+Useful options: `--cores`, `--affinity`, `--no-hybrid-pin`, `--memory`, `--disk`, `--bridge`, `--vlan`, `--cpuunits`, `--ssh-key-file`, `--gpu-pci`.
 
 The source the runner builds from is pinned: `--source-ref` takes a release tag (`v1.2`) or a full commit id (never a branch) and `--source-sha256` the checksum of its archive. A release build carries both as defaults. `--source-url` (with `{ref}`) and `--renderer-url` with `--renderer-sha256` point the runner at your own copies, for example on a local web server.
 
