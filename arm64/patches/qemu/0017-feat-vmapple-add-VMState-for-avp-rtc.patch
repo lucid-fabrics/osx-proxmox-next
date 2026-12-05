@@ -1,4 +1,4 @@
-From 606c91b5ce579fd562b90fe82f0bc526b03bcdb8 Mon Sep 17 00:00:00 2001
+From afdaefa6fee229e3541649c8ab159977ae5d4b72 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): add VMState for avp-rtc
@@ -11,7 +11,7 @@ snapshot load.
  1 file changed, 21 insertions(+)
 
 diff --git a/hw/vmapple/rtc.c b/hw/vmapple/rtc.c
-index 0a4f880913..57f67325ae 100644
+index 0a4f880..57f6732 100644
 --- a/hw/vmapple/rtc.c
 +++ b/hw/vmapple/rtc.c
 @@ -42,6 +42,7 @@

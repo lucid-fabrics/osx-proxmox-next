@@ -25,7 +25,7 @@ t fetch-dry bash -c "SNAPINTOSH_DRY=1 '$S' fetch | grep -q 'UniversalMac_27.0_26
 t fetch-dry-26b131 bash -c "SNAPINTOSH_DRY=1 '$S' fetch --build 26B131 2>&1 | grep -q 'UniversalMac_27.2.1_26B131'"
 t fetch-bad-build bash -c "! SNAPINTOSH_DRY=1 '$S' fetch --build 26X999"
 t pins-sha bash -c ". '$HERE/pins.env'; [ \${#IPSW_26A428_SHA256} -eq 64 ] && [ \${#IPSW_26B131_SHA256} -eq 64 ] && [ \${#QEMU_REF} -eq 40 ] && [ \${#AMBROSIA_REF} -eq 40 ] && [ -z \"\$(echo \$QEMU_REF | tr -d 0-9a-f)\" ]"
-t pins-release-v2 bash -c ". '$HERE/pins.env'; [ \"\$QEMU_REF\" = 84f07211cc5b4fc6a371559bf8a5de4fb068e648 ] && [ \"\$QEMU_PATCHED_HEAD\" = 4339f5c895451ea84d28a11bebc0142dd7806276 ] && [ \$(ls '$HERE'/patches/qemu/*.patch | wc -l) -eq 25 ] && grep -q 2b605b728a1bc164776decf7feb785fc '$HERE/pins.env' && grep -q 'P102_BQLSPIN' '$HERE/patches/qemu/0024'*.patch && grep -q 'P102_BQLSPIN' '$HERE/README.md'"
+t pins-release-v2 bash -c ". '$HERE/pins.env'; [ \"\$QEMU_REF\" = d82d183997549b1c62836a19621dad1cb48fbaf5 ] && [ \"\$QEMU_PATCHED_HEAD\" = b374901be7a6b4b35af582c3a48ea4acf19fd776 ] && [ \$(ls '$HERE'/patches/qemu/*.patch | wc -l) -eq 25 ] && grep -q f0f1e244422e6ceee987acf72509dda2 '$HERE/pins.env' && grep -q 'P102_BQLSPIN' '$HERE/patches/qemu/0024'*.patch && grep -q 'P102_BQLSPIN' '$HERE/README.md'"
 t pins-patch-head bash -c ". '$HERE/pins.env'; head -1 '$HERE'/patches/qemu/0025-*.patch | grep -q \"^From \$QEMU_PATCHED_HEAD \""
 t pins-patch-series bash -c "n=0; for f in '$HERE'/patches/qemu/*.patch; do n=\$((n+1)); case \$(basename \$f) in \$(printf %04d \$n)-*) ;; *) exit 1 ;; esac; done; [ \$n -eq 25 ]"
 # the bare-metal TCG tests that catch a translation reused after its mapping changed: in the series, and run by tcg-system.sh

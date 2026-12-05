@@ -1,4 +1,4 @@
-From 38aaa62ac5aa70607966daec9e5f3e7086f4b62e Mon Sep 17 00:00:00 2001
+From 48666aaea21a43fc2a3ad93ca3172ef3a4611887 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(arm): start PSCI CPU_ON targets on the caller's PAuth
@@ -15,7 +15,7 @@ keys. CPU_ON copies the caller's keys when ambrosia=on is set.
  4 files changed, 33 insertions(+)
 
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 057696ad09..56b83b1772 100644
+index 057696a..56b83b1 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -1139,6 +1139,15 @@ static void mach_vmapple_init(MachineState *machine)
@@ -35,7 +35,7 @@ index 057696ad09..56b83b1772 100644
              /* TCG's max CPU offers 2048-bit SME vectors, which oversize a
               * zone element in macOS 14 and later; an M1 to M3 has none. */
 diff --git a/target/arm/arm-powerctl.c b/target/arm/arm-powerctl.c
-index a06be5cc99..603b422951 100644
+index a06be5c..603b422 100644
 --- a/target/arm/arm-powerctl.c
 +++ b/target/arm/arm-powerctl.c
 @@ -15,6 +15,7 @@
@@ -82,7 +82,7 @@ index a06be5cc99..603b422951 100644
                       RUN_ON_CPU_HOST_PTR(info));
  
 diff --git a/target/arm/cpu.c b/target/arm/cpu.c
-index 159bdccc63..114d56566e 100644
+index 159bdcc..114d565 100644
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
 @@ -2567,6 +2567,8 @@ static ObjectClass *arm_cpu_class_by_name(const char *cpu_model)
@@ -95,7 +95,7 @@ index 159bdccc63..114d56566e 100644
      DEFINE_PROP_UINT64("mp-affinity", ARMCPU,
                          mp_affinity, ARM64_AFFINITY_INVALID),
 diff --git a/target/arm/cpu.h b/target/arm/cpu.h
-index ed0a952a93..d67eca1277 100644
+index ed0a952..d67eca1 100644
 --- a/target/arm/cpu.h
 +++ b/target/arm/cpu.h
 @@ -1086,6 +1086,13 @@ struct ArchCPU {

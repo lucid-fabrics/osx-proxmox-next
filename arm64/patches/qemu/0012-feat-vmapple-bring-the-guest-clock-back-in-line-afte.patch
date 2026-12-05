@@ -1,4 +1,4 @@
-From cc3ae0f2f3e23ec904cf41e7d9bdc630c303411c Mon Sep 17 00:00:00 2001
+From 6cabf1f8bc1b3f78d9874c2571c81739958bd640 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): bring the guest clock back in line after a
@@ -26,7 +26,7 @@ Subject: [PATCH] feat(vmapple): bring the guest clock back in line after a
  create mode 100644 tests/tcg/aarch64/system/cntfrq-exact.c
 
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 54b8ab805f..2b573acdac 100644
+index 54b8ab8..2b573ac 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -62,6 +62,8 @@
@@ -161,7 +161,7 @@ index 54b8ab805f..2b573acdac 100644
      object_property_add_bool(obj, "internal-use-only-unit",
                               vmapple_get_internal_use_only_unit,
 diff --git a/include/system/cpu-timers.h b/include/system/cpu-timers.h
-index a1abed0d7a..0605ad859d 100644
+index a1abed0..0605ad8 100644
 --- a/include/system/cpu-timers.h
 +++ b/include/system/cpu-timers.h
 @@ -24,6 +24,11 @@ void cpu_enable_ticks(void);
@@ -177,7 +177,7 @@ index a1abed0d7a..0605ad859d 100644
   * return the time elapsed in VM between vm_start and vm_stop.
   * cpu_get_ticks() uses units of the host CPU cycle counter.
 diff --git a/system/cpu-timers.c b/system/cpu-timers.c
-index 9919b46230..a0de483be5 100644
+index 9919b46..a0de483 100644
 --- a/system/cpu-timers.c
 +++ b/system/cpu-timers.c
 @@ -100,6 +100,23 @@ int64_t cpu_get_clock(void)
@@ -205,7 +205,7 @@ index 9919b46230..a0de483be5 100644
   * enable cpu_get_ticks()
   * Caller must hold BQL which serves as mutex for vm_clock_seqlock.
 diff --git a/target/arm/cpu.c b/target/arm/cpu.c
-index e2605a3cc9..b56e3359cd 100644
+index e2605a3..b56e335 100644
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
 @@ -1317,6 +1317,9 @@ static void arm_cpu_initfn(Object *obj)
@@ -292,7 +292,7 @@ index e2605a3cc9..b56e3359cd 100644
          cpu->gt_timer[GTIMER_PHYS] = timer_new(QEMU_CLOCK_VIRTUAL, scale,
                                                 arm_gt_ptimer_cb, cpu);
 diff --git a/target/arm/cpu.h b/target/arm/cpu.h
-index 3e48283ccb..ed0a952a93 100644
+index 3e48283..ed0a952 100644
 --- a/target/arm/cpu.h
 +++ b/target/arm/cpu.h
 @@ -1230,6 +1230,17 @@ struct ArchCPU {
@@ -324,7 +324,7 @@ index 3e48283ccb..ed0a952a93 100644
  
  #define ARM_AFF0_SHIFT 0
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index bd23343ca7..edacd37308 100644
+index 68a25d7..9415152 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
 @@ -1389,7 +1389,7 @@ uint64_t gt_get_countervalue(CPUARMState *env)
@@ -336,7 +336,7 @@ index bd23343ca7..edacd37308 100644
  }
  
  static void gt_update_gicv5_ppi(CPUARMState *env, int timeridx, bool level)
-@@ -1576,14 +1576,11 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
+@@ -1577,14 +1577,11 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
          /*
           * Note that the desired next expiry time might be beyond the
           * signed-64-bit range of a QEMUTimer -- in this case we just
@@ -356,7 +356,7 @@ index bd23343ca7..edacd37308 100644
      } else {
          /* Timer disabled: ISTATUS and timer output always clear */
 diff --git a/target/arm/machine.c b/target/arm/machine.c
-index c46e3d90de..840ca3a647 100644
+index c46e3d9..840ca3a 100644
 --- a/target/arm/machine.c
 +++ b/target/arm/machine.c
 @@ -1034,6 +1034,8 @@ static int cpu_pre_load(void *opaque)
@@ -430,7 +430,7 @@ index c46e3d90de..840ca3a647 100644
  };
 diff --git a/tests/tcg/aarch64/system/cntfrq-exact.c b/tests/tcg/aarch64/system/cntfrq-exact.c
 new file mode 100644
-index 0000000000..a3b09d3cf1
+index 0000000..a3b09d3
 --- /dev/null
 +++ b/tests/tcg/aarch64/system/cntfrq-exact.c
 @@ -0,0 +1,116 @@

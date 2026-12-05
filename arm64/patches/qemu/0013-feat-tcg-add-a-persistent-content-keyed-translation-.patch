@@ -1,4 +1,4 @@
-From 8176a21e579be850d62de835ce5d658225fc41da Mon Sep 17 00:00:00 2001
+From 8c00a699c461ae213b0c8c58ce826cf27ea946a0 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(tcg): add a persistent, content keyed translation pack
@@ -44,7 +44,7 @@ of generating them.
  create mode 100644 tests/unit/test-pcache.c
 
 diff --git a/accel/tcg/meson.build b/accel/tcg/meson.build
-index 002aa8f458..fc18a486fb 100644
+index 002aa8f..fc18a48 100644
 --- a/accel/tcg/meson.build
 +++ b/accel/tcg/meson.build
 @@ -36,4 +36,6 @@ system_ss.add(files(
@@ -56,7 +56,7 @@ index 002aa8f458..fc18a486fb 100644
  ))
 diff --git a/accel/tcg/pcache-tcg.c b/accel/tcg/pcache-tcg.c
 new file mode 100644
-index 0000000000..44c5649875
+index 0000000..44c5649
 --- /dev/null
 +++ b/accel/tcg/pcache-tcg.c
 @@ -0,0 +1,888 @@
@@ -950,7 +950,7 @@ index 0000000000..44c5649875
 +#endif
 diff --git a/accel/tcg/pcache-tcg.h b/accel/tcg/pcache-tcg.h
 new file mode 100644
-index 0000000000..570de19aed
+index 0000000..570de19
 --- /dev/null
 +++ b/accel/tcg/pcache-tcg.h
 @@ -0,0 +1,88 @@
@@ -1044,7 +1044,7 @@ index 0000000000..570de19aed
 +#endif
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
 new file mode 100644
-index 0000000000..d15af6b956
+index 0000000..d15af6b
 --- /dev/null
 +++ b/accel/tcg/pcache.c
 @@ -0,0 +1,865 @@
@@ -1915,7 +1915,7 @@ index 0000000000..d15af6b956
 +#endif /* CONFIG_LINUX */
 diff --git a/accel/tcg/pcache.h b/accel/tcg/pcache.h
 new file mode 100644
-index 0000000000..48c9b29399
+index 0000000..48c9b29
 --- /dev/null
 +++ b/accel/tcg/pcache.h
 @@ -0,0 +1,140 @@
@@ -2060,7 +2060,7 @@ index 0000000000..48c9b29399
 +
 +#endif
 diff --git a/accel/tcg/tb-internal.h b/accel/tcg/tb-internal.h
-index bbec773daf..98a888141b 100644
+index bbec773..98a8881 100644
 --- a/accel/tcg/tb-internal.h
 +++ b/accel/tcg/tb-internal.h
 @@ -50,6 +50,7 @@ void tb_unlock_pages(TranslationBlock *);
@@ -2072,7 +2072,7 @@ index bbec773daf..98a888141b 100644
  void tb_smc_gen_begin(void);
  void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t ram_addr,
 diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
-index 3827f3a3a5..b49ad9be85 100644
+index 3827f3a..b49ad9b 100644
 --- a/accel/tcg/tb-maint.c
 +++ b/accel/tcg/tb-maint.c
 @@ -1002,6 +1002,11 @@ unsigned tb_smc_gen_read(void)
@@ -2088,7 +2088,7 @@ index 3827f3a3a5..b49ad9be85 100644
  {
      /* Sequentially consistent: a full barrier */
 diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
-index 7186c10cf0..f168d3cab3 100644
+index 7186c10..f168d3c 100644
 --- a/accel/tcg/tcg-all.c
 +++ b/accel/tcg/tcg-all.c
 @@ -45,6 +45,7 @@
@@ -2228,7 +2228,7 @@ index 7186c10cf0..f168d3cab3 100644
          tcg_get_splitwx, tcg_set_splitwx);
      object_class_property_set_description(oc, "split-wx",
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 11fdfec635..2da75154a1 100644
+index 4d26566..27d3a49 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -38,6 +38,7 @@
@@ -2385,7 +2385,7 @@ index 11fdfec635..2da75154a1 100644
  #ifdef CONFIG_SOFTMMU
      /* Before the code is read, see tb_link_page() */
      tb_smc_gen_begin();
-@@ -326,6 +459,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -325,6 +458,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
   restart_translate:
      trace_translate_block(tb, s.pc, tb->tc.ptr);
  
@@ -2405,7 +2405,7 @@ index 11fdfec635..2da75154a1 100644
      gen_code_size = setjmp_gen_code(env, tb, s.pc, host_pc, &max_insns, &ti);
      if (unlikely(gen_code_size < 0)) {
          switch (gen_code_size) {
-@@ -399,6 +545,27 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -398,6 +544,27 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
          tb_unlock_pages(tb);
          goto buffer_overflow;
      }
@@ -2433,7 +2433,7 @@ index 11fdfec635..2da75154a1 100644
      tb->tc.size = gen_code_size;
  
      /*
-@@ -407,7 +574,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -406,7 +573,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
       */
      perf_report_code(s.pc, tb, tcg_splitwx_to_rx(gen_code_buf));
  
@@ -2443,7 +2443,7 @@ index 11fdfec635..2da75154a1 100644
          FILE *logfile = qemu_log_trylock();
          if (logfile) {
 diff --git a/include/accel/tcg/cpu-ops.h b/include/accel/tcg/cpu-ops.h
-index 03e0d8509c..0aace0c017 100644
+index 03e0d85..0aace0c 100644
 --- a/include/accel/tcg/cpu-ops.h
 +++ b/include/accel/tcg/cpu-ops.h
 @@ -52,6 +52,16 @@ struct TCGCPUOps {
@@ -2464,7 +2464,7 @@ index 03e0d8509c..0aace0c017 100644
       * @translate_code: Translate guest instructions to TCGOps
       * @cpu: cpu context
 diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
-index 5324ec2f99..2a3e8f8163 100644
+index 5324ec2..2a3e8f8 100644
 --- a/include/tcg/tcg.h
 +++ b/include/tcg/tcg.h
 @@ -292,6 +292,8 @@ typedef struct TCGTemp {
@@ -2517,7 +2517,7 @@ index 5324ec2f99..2a3e8f8163 100644
  extern TCGv_env tcg_env;
  
 diff --git a/target/arm/cpu.c b/target/arm/cpu.c
-index b56e3359cd..159bdccc63 100644
+index b56e335..159bdcc 100644
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
 @@ -2665,8 +2665,55 @@ static vaddr aprofile_pointer_wrap(CPUState *cs, int mmu_idx,
@@ -2577,7 +2577,7 @@ index b56e3359cd..159bdccc63 100644
      .guest_default_memory_order = 0,
  
 diff --git a/tcg/tcg.c b/tcg/tcg.c
-index f294480d5e..12369cf1d4 100644
+index 92c1458..16d1307 100644
 --- a/tcg/tcg.c
 +++ b/tcg/tcg.c
 @@ -666,9 +666,26 @@ typedef struct TCGLabelPoolData {
@@ -2643,7 +2643,7 @@ index f294480d5e..12369cf1d4 100644
      new_pool_insert(s, n);
  }
  
-@@ -1946,6 +1976,8 @@ void tcg_func_start(TCGContext *s)
+@@ -1952,6 +1982,8 @@ void tcg_func_start(TCGContext *s)
      s->nb_ops = 0;
      s->nb_labels = 0;
      s->current_frame_offset = s->frame_start;
@@ -2653,7 +2653,7 @@ index f294480d5e..12369cf1d4 100644
  #ifdef CONFIG_DEBUG_TCG
      s->goto_tb_issue_mask = 0;
 diff --git a/tcg/x86_64/tcg-target.c.inc b/tcg/x86_64/tcg-target.c.inc
-index b0758f9534..4a543784f6 100644
+index b0758f9..4a54378 100644
 --- a/tcg/x86_64/tcg-target.c.inc
 +++ b/tcg/x86_64/tcg-target.c.inc
 @@ -1729,6 +1729,7 @@ static void tcg_out_branch(TCGContext *s, int call, const tcg_insn_unit *dest)
@@ -2666,7 +2666,7 @@ index b0758f9534..4a543784f6 100644
      }
 diff --git a/tests/tcg/aarch64/system/pcache-bytes.c b/tests/tcg/aarch64/system/pcache-bytes.c
 new file mode 100644
-index 0000000000..05fae5d627
+index 0000000..05fae5d
 --- /dev/null
 +++ b/tests/tcg/aarch64/system/pcache-bytes.c
 @@ -0,0 +1,49 @@
@@ -2721,7 +2721,7 @@ index 0000000000..05fae5d627
 +}
 diff --git a/tests/tcg/aarch64/system/pcache-ptr.c b/tests/tcg/aarch64/system/pcache-ptr.c
 new file mode 100644
-index 0000000000..fa4120aec3
+index 0000000..fa4120a
 --- /dev/null
 +++ b/tests/tcg/aarch64/system/pcache-ptr.c
 @@ -0,0 +1,46 @@
@@ -2773,7 +2773,7 @@ index 0000000000..fa4120aec3
 +}
 diff --git a/tests/tcg/aarch64/system/pcache-run.sh b/tests/tcg/aarch64/system/pcache-run.sh
 new file mode 100755
-index 0000000000..193ab9eb82
+index 0000000..193ab9e
 --- /dev/null
 +++ b/tests/tcg/aarch64/system/pcache-run.sh
 @@ -0,0 +1,127 @@
@@ -2905,10 +2905,10 @@ index 0000000000..193ab9eb82
 +rm -rf $W
 +! grep -q ',WRONG$' $OUT
 diff --git a/tests/unit/meson.build b/tests/unit/meson.build
-index dc3fb954c0..a201c3a8f0 100644
+index 885df4c..812fe2b 100644
 --- a/tests/unit/meson.build
 +++ b/tests/unit/meson.build
-@@ -207,3 +207,18 @@ foreach test_name, extra: tests
+@@ -208,3 +208,18 @@ foreach test_name, extra: tests
         priority: slow_tests.get(test_name, 30),
         suite: ['unit'])
  endforeach
@@ -2929,7 +2929,7 @@ index dc3fb954c0..a201c3a8f0 100644
 +endif
 diff --git a/tests/unit/test-pcache.c b/tests/unit/test-pcache.c
 new file mode 100644
-index 0000000000..66c8e67acd
+index 0000000..66c8e67
 --- /dev/null
 +++ b/tests/unit/test-pcache.c
 @@ -0,0 +1,559 @@

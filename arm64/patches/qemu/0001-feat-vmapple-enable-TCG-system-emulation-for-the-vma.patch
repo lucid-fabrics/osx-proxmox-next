@@ -1,4 +1,4 @@
-From 84141d3136a5269131cf188c9ba2a79057479785 Mon Sep 17 00:00:00 2001
+From 46cae6cc15eeb70e11603a3280174609c0ea6b82 Mon Sep 17 00:00:00 2001
 From: Anees Iqbal <hello@aneesiqbal.ai>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): enable TCG system emulation for the vmapple
@@ -32,7 +32,7 @@ commit).
  9 files changed, 276 insertions(+), 22 deletions(-)
 
 diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
-index b1b6c005fe..0563cda90f 100644
+index b1b6c00..0563cda 100644
 --- a/accel/tcg/icount-common.c
 +++ b/accel/tcg/icount-common.c
 @@ -47,6 +47,8 @@
@@ -142,7 +142,7 @@ index b1b6c005fe..0563cda90f 100644
          icount_enable_precise();
          return true;
 diff --git a/configs/devices/aarch64-softmmu/default.mak b/configs/devices/aarch64-softmmu/default.mak
-index ad8028cfd4..93f4022ad6 100644
+index ad8028c..93f4022 100644
 --- a/configs/devices/aarch64-softmmu/default.mak
 +++ b/configs/devices/aarch64-softmmu/default.mak
 @@ -9,4 +9,3 @@ include ../arm-softmmu/default.mak
@@ -151,7 +151,7 @@ index ad8028cfd4..93f4022ad6 100644
  # CONFIG_NPCM8XX=n
 -CONFIG_VMAPPLE=n
 diff --git a/hw/vmapple/Kconfig b/hw/vmapple/Kconfig
-index 2382b29767..af66355a88 100644
+index 2382b29..af66355 100644
 --- a/hw/vmapple/Kconfig
 +++ b/hw/vmapple/Kconfig
 @@ -14,9 +14,9 @@ config VMAPPLE_VIRTIO_BLK
@@ -175,7 +175,7 @@ index 2382b29767..af66355a88 100644
 +    imply MAC_PVG_MMIO
      select VMAPPLE_VIRTIO_BLK
 diff --git a/hw/vmapple/aes.c b/hw/vmapple/aes.c
-index 553e688adb..2f88866f33 100644
+index 553e688..2f88866 100644
 --- a/hw/vmapple/aes.c
 +++ b/hw/vmapple/aes.c
 @@ -26,6 +26,7 @@
@@ -200,7 +200,7 @@ index 553e688adb..2f88866f33 100644
      }
  
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 607181f517..e0e9f0ba06 100644
+index 607181f..e0e9f0b 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -23,7 +23,9 @@
@@ -505,7 +505,7 @@ index 607181f517..e0e9f0ba06 100644
  type_init(machvmapple_machine_init);
 -
 diff --git a/include/exec/icount.h b/include/exec/icount.h
-index 7a26b40084..e162d4258f 100644
+index 7a26b40..e162d42 100644
 --- a/include/exec/icount.h
 +++ b/include/exec/icount.h
 @@ -56,6 +56,18 @@ int64_t icount_get(void);
@@ -528,7 +528,7 @@ index 7a26b40084..e162d4258f 100644
   * icount_configure: configure the icount options, including "shift"
   * @opts: Options to parse
 diff --git a/qemu-options.hx b/qemu-options.hx
-index 34970fffc9..6d467741bc 100644
+index 34970ff..6d46774 100644
 --- a/qemu-options.hx
 +++ b/qemu-options.hx
 @@ -5322,9 +5322,10 @@ DEF("icount", HAS_ARG, QEMU_OPTION_icount, \
@@ -546,7 +546,7 @@ index 34970fffc9..6d467741bc 100644
      Note that while this option can give deterministic behavior, it does
      not provide cycle accurate emulation. Modern CPUs contain
 diff --git a/target/arm/cpu.h b/target/arm/cpu.h
-index c0492c8dfb..69633ba226 100644
+index c0492c8..69633ba 100644
 --- a/target/arm/cpu.h
 +++ b/target/arm/cpu.h
 @@ -1126,6 +1126,7 @@ struct ArchCPU {
@@ -558,7 +558,7 @@ index c0492c8dfb..69633ba226 100644
  
      /* GM blocksize, in log_2(words), ie low 4 bits of GMID_EL0 */
 diff --git a/target/arm/tcg/pauth_helper.c b/target/arm/tcg/pauth_helper.c
-index 3d83ca4c3c..a7b24ae124 100644
+index 3d83ca4..a7b24ae 100644
 --- a/target/arm/tcg/pauth_helper.c
 +++ b/target/arm/tcg/pauth_helper.c
 @@ -315,9 +315,21 @@ static uint64_t pauth_computepac_impdef(uint64_t data, uint64_t modifier,

@@ -1,4 +1,4 @@
-From 4d79bd71ff73d5d0a3d56f16f1fd534023f67e8a Mon Sep 17 00:00:00 2001
+From 7297e77da15bc2221ddc98a82511bcc523f53c33 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): patch IOSurface createFence for any known
@@ -14,9 +14,9 @@ Rescans when the kext text is in RAM twice. The scan looks at
 the low 256 MiB first, where the boot kernel collection lands, and
 walks the rest of RAM only when it is not there.
 ---
- hw/vmapple/iofence-match.c         | 354 +++++++++++++++++++++++++++++++
+ hw/vmapple/iofence-match.c         | 354 +++++++++++++++++++++++++++++
  hw/vmapple/iofence-match.h         |  56 +++++
- hw/vmapple/iofence-patch.c         | 183 ++++++++++++++++
+ hw/vmapple/iofence-patch.c         | 183 +++++++++++++++
  hw/vmapple/meson.build             |   2 +-
  hw/vmapple/vmapple.c               |   2 +
  include/hw/vmapple/iofence-patch.h |  14 ++
@@ -28,7 +28,7 @@ walks the rest of RAM only when it is not there.
 
 diff --git a/hw/vmapple/iofence-match.c b/hw/vmapple/iofence-match.c
 new file mode 100644
-index 0000000000..4288fc64f2d128edf88b1267690c3911153827e0
+index 0000000..4288fc6
 --- /dev/null
 +++ b/hw/vmapple/iofence-match.c
 @@ -0,0 +1,354 @@
@@ -388,7 +388,7 @@ index 0000000000..4288fc64f2d128edf88b1267690c3911153827e0
 +}
 diff --git a/hw/vmapple/iofence-match.h b/hw/vmapple/iofence-match.h
 new file mode 100644
-index 0000000000..9d19ef52f1
+index 0000000..9d19ef5
 --- /dev/null
 +++ b/hw/vmapple/iofence-match.h
 @@ -0,0 +1,56 @@
@@ -450,7 +450,7 @@ index 0000000000..9d19ef52f1
 +#endif
 diff --git a/hw/vmapple/iofence-patch.c b/hw/vmapple/iofence-patch.c
 new file mode 100644
-index 0000000000..f23c00201f
+index 0000000..f23c002
 --- /dev/null
 +++ b/hw/vmapple/iofence-patch.c
 @@ -0,0 +1,183 @@
@@ -638,7 +638,7 @@ index 0000000000..f23c00201f
 +                "scan from %" PRId64 " s of guest time", d);
 +}
 diff --git a/hw/vmapple/meson.build b/hw/vmapple/meson.build
-index eba03490b4..518d304798 100644
+index eba0349..518d304 100644
 --- a/hw/vmapple/meson.build
 +++ b/hw/vmapple/meson.build
 @@ -5,4 +5,4 @@ system_ss.add(when: 'CONFIG_VMAPPLE_BDIF', if_true: files('bdif.c'))
@@ -648,7 +648,7 @@ index eba03490b4..518d304798 100644
 -specific_ss.add(when: 'CONFIG_VMAPPLE',     if_true: files('vmapple.c'))
 +specific_ss.add(when: 'CONFIG_VMAPPLE',     if_true: files('vmapple.c', 'iofence-patch.c', 'iofence-match.c'))
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 2b573acdac..8bd509a6c8 100644
+index 2b573ac..8bd509a 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -51,6 +51,7 @@
@@ -669,7 +669,7 @@ index 2b573acdac..8bd509a6c8 100644
      create_bdif(vms, sysmem);
 diff --git a/include/hw/vmapple/iofence-patch.h b/include/hw/vmapple/iofence-patch.h
 new file mode 100644
-index 0000000000..9c747ae051
+index 0000000..9c747ae
 --- /dev/null
 +++ b/include/hw/vmapple/iofence-patch.h
 @@ -0,0 +1,14 @@

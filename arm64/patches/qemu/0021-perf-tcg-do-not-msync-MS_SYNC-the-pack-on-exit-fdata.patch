@@ -1,4 +1,4 @@
-From 2651013065c9987a93fed98ed675d16b8cf64e7b Mon Sep 17 00:00:00 2001
+From 70291ef9b6e9c33bd8bf85a452c0ef8558b73356 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 19:47:20 -0500
 Subject: [PATCH] perf(tcg): do not msync(MS_SYNC) the pack on exit; fdatasync
@@ -9,7 +9,7 @@ Subject: [PATCH] perf(tcg): do not msync(MS_SYNC) the pack on exit; fdatasync
  1 file changed, 15 insertions(+), 1 deletion(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
-index 20f15080fe..1ea24a6bd2 100644
+index 20f1508..1ea24a6 100644
 --- a/accel/tcg/pcache.c
 +++ b/accel/tcg/pcache.c
 @@ -1287,7 +1287,14 @@ static void pc_p89_exit(PCache *c, uint32_t nhit)

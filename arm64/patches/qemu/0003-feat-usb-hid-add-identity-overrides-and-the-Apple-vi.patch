@@ -1,4 +1,4 @@
-From 735dbb960ed7fe2b209dac9b34a8ac0bc00544be Mon Sep 17 00:00:00 2001
+From 31319f21ae8360c40309968ecb1ac662280ad3c3 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(usb-hid): add identity overrides and the Apple virtual
@@ -18,7 +18,7 @@ drivers against. Adds a qtest for the overrides.
  create mode 100644 tests/qtest/usb-hid-identity-test.c
 
 diff --git a/hw/usb/dev-hid.c b/hw/usb/dev-hid.c
-index ae19d60203..45933c4ed0 100644
+index ae19d60..45933c4 100644
 --- a/hw/usb/dev-hid.c
 +++ b/hw/usb/dev-hid.c
 @@ -43,6 +43,14 @@ struct USBHIDState {
@@ -188,7 +188,7 @@ index ae19d60203..45933c4ed0 100644
  };
  
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index e0e9f0ba06..747a022e83 100644
+index e0e9f0b..747a022 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -485,7 +485,20 @@ static void create_pcie(VMAppleMachineState *vms)
@@ -214,7 +214,7 @@ index e0e9f0ba06..747a022e83 100644
      }
  }
 diff --git a/include/hw/vmapple/vmapple.h b/include/hw/vmapple/vmapple.h
-index 9c1ad1bd8c..01a59af698 100644
+index 9c1ad1b..01a59af 100644
 --- a/include/hw/vmapple/vmapple.h
 +++ b/include/hw/vmapple/vmapple.h
 @@ -20,4 +20,8 @@
@@ -227,13 +227,13 @@ index 9c1ad1bd8c..01a59af698 100644
 +
  #endif /* HW_VMAPPLE_VMAPPLE_H */
 diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
-index 56ff860e21..3aec8d2174 100644
+index 78b3010..e213267 100644
 --- a/tests/qtest/meson.build
 +++ b/tests/qtest/meson.build
 @@ -267,6 +267,9 @@ qtests_aarch64 = \
    (config_all_devices.has_key('CONFIG_XLNX_ZYNQMP_ARM') ? ['xlnx-can-test', 'fuzz-xlnx-dp-test'] : []) + \
    (config_all_devices.has_key('CONFIG_XLNX_VERSAL') ? ['xlnx-canfd-test', 'xlnx-versal-trng-test'] : []) + \
-   (config_all_devices.has_key('CONFIG_RASPI') ? ['bcm2835-dma-test', 'bcm2835-i2c-test'] : []) +  \
+   (config_all_devices.has_key('CONFIG_RASPI') ? ['bcm2835-dma-test', 'bcm2835-i2c-test', 'bcm2835-ic-test'] : []) +  \
 +  (config_all_devices.has_key('CONFIG_USB_XHCI_PCI') and
 +   config_all_devices.has_key('CONFIG_USB_HID') and
 +   config_all_devices.has_key('CONFIG_ARM_VIRT') ? ['usb-hid-identity-test'] : []) + \
@@ -242,7 +242,7 @@ index 56ff860e21..3aec8d2174 100644
    (config_all_devices.has_key('CONFIG_ASPEED_SOC') ? qtests_aspeed64 : []) + \
 diff --git a/tests/qtest/usb-hid-identity-test.c b/tests/qtest/usb-hid-identity-test.c
 new file mode 100644
-index 0000000000..bd29b78944
+index 0000000..bd29b78
 --- /dev/null
 +++ b/tests/qtest/usb-hid-identity-test.c
 @@ -0,0 +1,107 @@

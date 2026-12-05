@@ -1,4 +1,4 @@
-From d32a0779ebf5361fce581cac9f87fbf98e8ee361 Mon Sep 17 00:00:00 2001
+From 74f464845ae3ff83b07c83306932e7c1f90795b6 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(27on86): install a boot-time sshd and run SMP guests on
@@ -26,7 +26,7 @@ boots it with a small two-vCPU test image.
 
 diff --git a/scripts/27on86/check-vmapple-mttcg.sh b/scripts/27on86/check-vmapple-mttcg.sh
 new file mode 100755
-index 0000000000..ccb321c2bf
+index 0000000..ccb321c
 --- /dev/null
 +++ b/scripts/27on86/check-vmapple-mttcg.sh
 @@ -0,0 +1,52 @@
@@ -84,7 +84,7 @@ index 0000000000..ccb321c2bf
 +echo "VMApple MTTCG test passed"
 diff --git a/scripts/27on86/guest-persist-sshd.sh b/scripts/27on86/guest-persist-sshd.sh
 new file mode 100755
-index 0000000000..4f895279c9
+index 0000000..4f89527
 --- /dev/null
 +++ b/scripts/27on86/guest-persist-sshd.sh
 @@ -0,0 +1,52 @@
@@ -142,7 +142,7 @@ index 0000000000..4f895279c9
 +echo "sshd LaunchDaemon installed"
 diff --git a/scripts/27on86/persist-sshd.conf b/scripts/27on86/persist-sshd.conf
 new file mode 100644
-index 0000000000..a6536b8968
+index 0000000..a6536b8
 --- /dev/null
 +++ b/scripts/27on86/persist-sshd.conf
 @@ -0,0 +1,12 @@
@@ -160,7 +160,7 @@ index 0000000000..a6536b8968
 +Subsystem sftp internal-sftp
 diff --git a/scripts/27on86/persist-sshd.plist b/scripts/27on86/persist-sshd.plist
 new file mode 100644
-index 0000000000..a429ac0f01
+index 0000000..a429ac0
 --- /dev/null
 +++ b/scripts/27on86/persist-sshd.plist
 @@ -0,0 +1,24 @@
@@ -190,7 +190,7 @@ index 0000000000..a429ac0f01
 +</plist>
 diff --git a/scripts/27on86/persist-sshd.py b/scripts/27on86/persist-sshd.py
 new file mode 100755
-index 0000000000..4f96355749
+index 0000000..4f96355
 --- /dev/null
 +++ b/scripts/27on86/persist-sshd.py
 @@ -0,0 +1,151 @@
@@ -346,7 +346,7 @@ index 0000000000..4f96355749
 +        print(f"sshd installation failed: {error}", file=sys.stderr)
 +        sys.exit(1)
 diff --git a/scripts/27on86/run-vmapple-tcg.sh b/scripts/27on86/run-vmapple-tcg.sh
-index 52815b0338..e5093f65d5 100755
+index 52815b0..e5093f6 100755
 --- a/scripts/27on86/run-vmapple-tcg.sh
 +++ b/scripts/27on86/run-vmapple-tcg.sh
 @@ -23,6 +23,9 @@ gdb_port=${QEMU_27ON86_GDB_PORT:-}
@@ -413,7 +413,7 @@ index 52815b0338..e5093f65d5 100755
  fi
 diff --git a/tests/27on86/vmapple-mttcg.S b/tests/27on86/vmapple-mttcg.S
 new file mode 100644
-index 0000000000..a2c548b834
+index 0000000..a2c548b
 --- /dev/null
 +++ b/tests/27on86/vmapple-mttcg.S
 @@ -0,0 +1,102 @@
