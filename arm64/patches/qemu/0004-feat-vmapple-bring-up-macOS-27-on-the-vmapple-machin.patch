@@ -1,4 +1,4 @@
-From 81ac7c7aa0f2deb85f3e6f5660fa95f39c21b42d Mon Sep 17 00:00:00 2001
+From 1ac2d581d74e8a6d5c1e7112983fb89bcc20b0d5 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): bring up macOS 27 on the vmapple machine
@@ -47,7 +47,7 @@ boots to userspace under TCG.
  create mode 100644 tests/qtest/vmapple-net-test.c
 
 diff --git a/gdbstub/gdbstub.c b/gdbstub/gdbstub.c
-index 0a328b0dd4..7fc2014ed4 100644
+index 0a328b0..7fc2014 100644
 --- a/gdbstub/gdbstub.c
 +++ b/gdbstub/gdbstub.c
 @@ -2315,7 +2315,13 @@ static int gdb_handle_packet(const char *line_buf)
@@ -66,7 +66,7 @@ index 0a328b0dd4..7fc2014ed4 100644
      if (!p->attached) {
          /*
 diff --git a/hw/core/machine.c b/hw/core/machine.c
-index 73b4d82b4a..6762952f85 100644
+index 73b4d82..6762952 100644
 --- a/hw/core/machine.c
 +++ b/hw/core/machine.c
 @@ -304,6 +304,17 @@ static void machine_set_dtb(Object *obj, const char *value, Error **errp)
@@ -100,7 +100,7 @@ index 73b4d82b4a..6762952f85 100644
          machine_get_dumpdtb, machine_set_dumpdtb);
      object_class_property_set_description(oc, "dumpdtb",
 diff --git a/hw/vmapple/Kconfig b/hw/vmapple/Kconfig
-index af66355a88..2aa1a9b8ca 100644
+index af66355..2aa1a9b 100644
 --- a/hw/vmapple/Kconfig
 +++ b/hw/vmapple/Kconfig
 @@ -9,6 +9,8 @@ config VMAPPLE_BDIF
@@ -120,7 +120,7 @@ index af66355a88..2aa1a9b8ca 100644
      imply MAC_PVG_MMIO
      select VMAPPLE_VIRTIO_BLK
 diff --git a/hw/vmapple/aes.c b/hw/vmapple/aes.c
-index 2f88866f33..40178ac37e 100644
+index 2f88866..40178ac 100644
 --- a/hw/vmapple/aes.c
 +++ b/hw/vmapple/aes.c
 @@ -264,6 +264,50 @@ static void dump_data(const char *desc, const void *p, size_t len)
@@ -238,7 +238,7 @@ index 2f88866f33..40178ac37e 100644
      r = dma_memory_write(s->as, dst_addr, dst->data, len, MEMTXATTRS_UNSPECIFIED);
      if (r != MEMTX_OK) {
 diff --git a/hw/vmapple/cfg.c b/hw/vmapple/cfg.c
-index 2a3204f0ec..65c5617554 100644
+index 2a3204f..65c5617 100644
 --- a/hw/vmapple/cfg.c
 +++ b/hw/vmapple/cfg.c
 @@ -19,7 +19,7 @@
@@ -251,7 +251,7 @@ index 2a3204f0ec..65c5617554 100644
  typedef struct VMAppleCfg {
      uint32_t version;         /* 0x000 */
 diff --git a/hw/vmapple/meson.build b/hw/vmapple/meson.build
-index 23bc4c999e..eba03490b4 100644
+index 23bc4c9..eba0349 100644
 --- a/hw/vmapple/meson.build
 +++ b/hw/vmapple/meson.build
 @@ -3,5 +3,6 @@
@@ -263,7 +263,7 @@ index 23bc4c999e..eba03490b4 100644
  specific_ss.add(when: 'CONFIG_VMAPPLE',     if_true: files('vmapple.c'))
 diff --git a/hw/vmapple/msi-frame.c b/hw/vmapple/msi-frame.c
 new file mode 100644
-index 0000000000..1f7dbab584
+index 0000000..1f7dbab
 --- /dev/null
 +++ b/hw/vmapple/msi-frame.c
 @@ -0,0 +1,138 @@
@@ -406,7 +406,7 @@ index 0000000000..1f7dbab584
 +
 +type_init(msi_frame_register_types)
 diff --git a/hw/vmapple/trace-events b/hw/vmapple/trace-events
-index 93380ede14..62680bcbcf 100644
+index 93380ed..62680bc 100644
 --- a/hw/vmapple/trace-events
 +++ b/hw/vmapple/trace-events
 @@ -19,3 +19,7 @@ aes_dump_data(const char *desc, const char *hex) "%s%s"
@@ -418,7 +418,7 @@ index 93380ede14..62680bcbcf 100644
 +vmapple_msi_frame_read(uint64_t offset, uint64_t val) "offset=0x%"PRIx64" val=0x%"PRIx64
 +vmapple_msi_frame_write(uint64_t offset, uint64_t val) "offset=0x%"PRIx64" val=0x%"PRIx64
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 747a022e83..f52bbd8e14 100644
+index 747a022..f52bbd8 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -15,7 +15,9 @@
@@ -994,7 +994,7 @@ index 747a022e83..f52bbd8e14 100644
                          vmapple_set_tcg_smp_final_shift, NULL, NULL);
 diff --git a/include/hw/vmapple/msi-frame.h b/include/hw/vmapple/msi-frame.h
 new file mode 100644
-index 0000000000..a9657ee24b
+index 0000000..a9657ee
 --- /dev/null
 +++ b/include/hw/vmapple/msi-frame.h
 @@ -0,0 +1,17 @@
@@ -1017,7 +1017,7 @@ index 0000000000..a9657ee24b
 +#endif
 diff --git a/scripts/27on86/check-vmapple-handoff.sh b/scripts/27on86/check-vmapple-handoff.sh
 new file mode 100755
-index 0000000000..7a8ddb1549
+index 0000000..7a8ddb1
 --- /dev/null
 +++ b/scripts/27on86/check-vmapple-handoff.sh
 @@ -0,0 +1,66 @@
@@ -1089,7 +1089,7 @@ index 0000000000..7a8ddb1549
 +echo "VMApple handoff test passed"
 diff --git a/scripts/27on86/check-vmapple-hvc-msi.sh b/scripts/27on86/check-vmapple-hvc-msi.sh
 new file mode 100755
-index 0000000000..ce4171719d
+index 0000000..ce41717
 --- /dev/null
 +++ b/scripts/27on86/check-vmapple-hvc-msi.sh
 @@ -0,0 +1,51 @@
@@ -1145,7 +1145,7 @@ index 0000000000..ce4171719d
 +fi
 +echo "VMApple hypercall/MSI test passed"
 diff --git a/scripts/27on86/run-vmapple-tcg.sh b/scripts/27on86/run-vmapple-tcg.sh
-index 9e1a83a6ed..52815b0338 100755
+index 9e1a83a..52815b0 100755
 --- a/scripts/27on86/run-vmapple-tcg.sh
 +++ b/scripts/27on86/run-vmapple-tcg.sh
 @@ -22,6 +22,7 @@ virtio_console_max_ports=${QEMU_27ON86_VIRTIO_CONSOLE_MAX_PORTS:-31}
@@ -1175,7 +1175,7 @@ index 9e1a83a6ed..52815b0338 100755
      set -- "$@" -object "filter-dump,id=netcap,netdev=net0,file=$pcap"
  fi
 diff --git a/system/vl.c b/system/vl.c
-index 061cbdf860..672b6c0899 100644
+index 061cbdf..672b6c0 100644
 --- a/system/vl.c
 +++ b/system/vl.c
 @@ -2214,6 +2214,19 @@ static void qemu_create_machine(QDict *qdict)
@@ -1199,7 +1199,7 @@ index 061cbdf860..672b6c0899 100644
          if (!set_preferred_target_page_bits(machine_class->minimum_page_bits)) {
              /* This would be a board error: specifying a minimum smaller than
 diff --git a/target/arm/cpu.c b/target/arm/cpu.c
-index 787e4dc7ab..6de4291968 100644
+index 787e4dc..6de4291 100644
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
 @@ -2130,6 +2130,15 @@ static void arm_cpu_realizefn(DeviceState *dev, Error **errp)
@@ -1227,7 +1227,7 @@ index 787e4dc7ab..6de4291968 100644
                        backcompat_pauth_default_use_qarma5, false),
  };
 diff --git a/target/arm/cpu.h b/target/arm/cpu.h
-index 69633ba226..33e3a8aa7f 100644
+index 69633ba..33e3a8a 100644
 --- a/target/arm/cpu.h
 +++ b/target/arm/cpu.h
 @@ -1127,6 +1127,8 @@ struct ArchCPU {
@@ -1240,7 +1240,7 @@ index 69633ba226..33e3a8aa7f 100644
  
      /* GM blocksize, in log_2(words), ie low 4 bits of GMID_EL0 */
 diff --git a/target/arm/tcg/psci.c b/target/arm/tcg/psci.c
-index 56754bde95..931095ca18 100644
+index 56754bd..931095c 100644
 --- a/target/arm/tcg/psci.c
 +++ b/target/arm/tcg/psci.c
 @@ -17,6 +17,7 @@
@@ -1263,7 +1263,7 @@ index 56754bde95..931095ca18 100644
          ret = QEMU_PSCI_VERSION_1_1;
          break;
 diff --git a/target/arm/tcg/tlb_helper.c b/target/arm/tcg/tlb_helper.c
-index 4c3f16dc2a..b5591c8949 100644
+index 2e84b1c..d11d98f 100644
 --- a/target/arm/tcg/tlb_helper.c
 +++ b/target/arm/tcg/tlb_helper.c
 @@ -6,6 +6,7 @@
@@ -1296,7 +1296,7 @@ index 4c3f16dc2a..b5591c8949 100644
          *out = res.f;
 diff --git a/tests/27on86/vmapple-handoff.S b/tests/27on86/vmapple-handoff.S
 new file mode 100644
-index 0000000000..361137aa0d
+index 0000000..361137a
 --- /dev/null
 +++ b/tests/27on86/vmapple-handoff.S
 @@ -0,0 +1,198 @@
@@ -1500,7 +1500,7 @@ index 0000000000..361137aa0d
 +    ret
 diff --git a/tests/27on86/vmapple-hvc-msi.S b/tests/27on86/vmapple-hvc-msi.S
 new file mode 100644
-index 0000000000..fc9567be0a
+index 0000000..fc9567b
 --- /dev/null
 +++ b/tests/27on86/vmapple-hvc-msi.S
 @@ -0,0 +1,113 @@
@@ -1618,13 +1618,13 @@ index 0000000000..fc9567be0a
 +fail_msg:
 +    .asciz  "VMAPPLE_HVC_MSI_FAIL "
 diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
-index 3aec8d2174..2e8f3c377d 100644
+index e213267..23ada31 100644
 --- a/tests/qtest/meson.build
 +++ b/tests/qtest/meson.build
 @@ -267,6 +267,8 @@ qtests_aarch64 = \
    (config_all_devices.has_key('CONFIG_XLNX_ZYNQMP_ARM') ? ['xlnx-can-test', 'fuzz-xlnx-dp-test'] : []) + \
    (config_all_devices.has_key('CONFIG_XLNX_VERSAL') ? ['xlnx-canfd-test', 'xlnx-versal-trng-test'] : []) + \
-   (config_all_devices.has_key('CONFIG_RASPI') ? ['bcm2835-dma-test', 'bcm2835-i2c-test'] : []) +  \
+   (config_all_devices.has_key('CONFIG_RASPI') ? ['bcm2835-dma-test', 'bcm2835-i2c-test', 'bcm2835-ic-test'] : []) +  \
 +  (config_all_devices.has_key('CONFIG_VMAPPLE') and
 +   config_all_devices.has_key('CONFIG_VIRTIO_NET') ? ['vmapple-net-test'] : []) + \
    (config_all_devices.has_key('CONFIG_USB_XHCI_PCI') and
@@ -1632,7 +1632,7 @@ index 3aec8d2174..2e8f3c377d 100644
     config_all_devices.has_key('CONFIG_ARM_VIRT') ? ['usb-hid-identity-test'] : []) + \
 diff --git a/tests/qtest/vmapple-net-test.c b/tests/qtest/vmapple-net-test.c
 new file mode 100644
-index 0000000000..42cd895b45
+index 0000000..42cd895
 --- /dev/null
 +++ b/tests/qtest/vmapple-net-test.c
 @@ -0,0 +1,104 @@

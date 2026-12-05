@@ -1,4 +1,4 @@
-From b8b80ad5439ac06c1e4a0704e3e5dc7cd32e1664 Mon Sep 17 00:00:00 2001
+From 4c8a25a13b91f781a02930a2c760c4d25a6b63ea Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 21:28:12 -0500
 Subject: [PATCH] perf(tcg): do not read every record header at exit unless
@@ -9,7 +9,7 @@ Subject: [PATCH] perf(tcg): do not read every record header at exit unless
  1 file changed, 13 insertions(+), 5 deletions(-)
 
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
-index 1ea24a6bd2..0b2f040e10 100644
+index 1ea24a6..0b2f040 100644
 --- a/accel/tcg/pcache.c
 +++ b/accel/tcg/pcache.c
 @@ -1273,6 +1273,7 @@ static void pc_p89_exit(PCache *c, uint32_t nhit)

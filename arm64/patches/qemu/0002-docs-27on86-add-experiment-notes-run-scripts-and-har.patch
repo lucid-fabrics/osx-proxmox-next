@@ -1,4 +1,4 @@
-From 2cca7d69ea3c06d45854e45209be2261d40fd4ec Mon Sep 17 00:00:00 2001
+From 3e087a526689fc839ca76b2b2094c3c43339f282 Mon Sep 17 00:00:00 2001
 From: Anees Iqbal <hello@aneesiqbal.ai>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] docs(27on86): add experiment notes, run scripts and harness
@@ -80,7 +80,7 @@ squashed here.
  create mode 100644 tests/27on86/vmapple-smoke.S
 
 diff --git a/.gitignore b/.gitignore
-index 61fa39967b..b877b55ba8 100644
+index 61fa399..b877b55 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -20,3 +20,25 @@ GTAGS
@@ -111,7 +111,7 @@ index 61fa39967b..b877b55ba8 100644
 +.idea/
 diff --git a/AGENTS.md b/AGENTS.md
 new file mode 100644
-index 0000000000..9214ab2e91
+index 0000000..aa05053
 --- /dev/null
 +++ b/AGENTS.md
 @@ -0,0 +1,46 @@
@@ -163,7 +163,7 @@ index 0000000000..9214ab2e91
 +  inputs.
 diff --git a/README.md b/README.md
 new file mode 100644
-index 0000000000..a08b4b11e0
+index 0000000..a08b4b1
 --- /dev/null
 +++ b/README.md
 @@ -0,0 +1,46 @@
@@ -215,7 +215,7 @@ index 0000000000..a08b4b11e0
 +third-party bytes or their provenance.
 diff --git a/docs/design.md b/docs/design.md
 new file mode 100644
-index 0000000000..43b3d1049b
+index 0000000..43b3d10
 --- /dev/null
 +++ b/docs/design.md
 @@ -0,0 +1,92 @@
@@ -313,7 +313,7 @@ index 0000000000..43b3d1049b
 +opaque local identifier chosen by the operator.
 diff --git a/docs/experiments/E0001-build-baseline.md b/docs/experiments/E0001-build-baseline.md
 new file mode 100644
-index 0000000000..c79c7c0e82
+index 0000000..c79c7c0
 --- /dev/null
 +++ b/docs/experiments/E0001-build-baseline.md
 @@ -0,0 +1,48 @@
@@ -367,7 +367,7 @@ index 0000000000..c79c7c0e82
 +`virt` machine and CPU contract.
 diff --git a/docs/experiments/E0002-tcg-control-boot.md b/docs/experiments/E0002-tcg-control-boot.md
 new file mode 100644
-index 0000000000..d6429290cd
+index 0000000..d642929
 --- /dev/null
 +++ b/docs/experiments/E0002-tcg-control-boot.md
 @@ -0,0 +1,48 @@
@@ -421,7 +421,7 @@ index 0000000000..d6429290cd
 +artifacts.
 diff --git a/docs/experiments/E0003-vmapple-tcg-smoke.md b/docs/experiments/E0003-vmapple-tcg-smoke.md
 new file mode 100644
-index 0000000000..80e2b81b49
+index 0000000..41922fe
 --- /dev/null
 +++ b/docs/experiments/E0003-vmapple-tcg-smoke.md
 @@ -0,0 +1,71 @@
@@ -498,7 +498,7 @@ index 0000000000..80e2b81b49
 +HVF path.
 diff --git a/docs/experiments/E0004-macos-userspace-boot.md b/docs/experiments/E0004-macos-userspace-boot.md
 new file mode 100644
-index 0000000000..22de38e259
+index 0000000..22de38e
 --- /dev/null
 +++ b/docs/experiments/E0004-macos-userspace-boot.md
 @@ -0,0 +1,69 @@
@@ -573,7 +573,7 @@ index 0000000000..22de38e259
 +service or console path for interactive use.
 diff --git a/docs/experiments/E0005-eight-vcpu-userspace-boot.md b/docs/experiments/E0005-eight-vcpu-userspace-boot.md
 new file mode 100644
-index 0000000000..42d8e7c859
+index 0000000..42d8e7c
 --- /dev/null
 +++ b/docs/experiments/E0005-eight-vcpu-userspace-boot.md
 @@ -0,0 +1,68 @@
@@ -647,7 +647,7 @@ index 0000000000..42d8e7c859
 +and timer behavior before reducing the conservative post-startup time scale.
 diff --git a/docs/experiments/E0006-headless-workload-validation.md b/docs/experiments/E0006-headless-workload-validation.md
 new file mode 100644
-index 0000000000..0003021b45
+index 0000000..0003021
 --- /dev/null
 +++ b/docs/experiments/E0006-headless-workload-validation.md
 @@ -0,0 +1,97 @@
@@ -750,7 +750,7 @@ index 0000000000..0003021b45
 +ladder and record the first contract that diverges from this baseline.
 diff --git a/docs/experiments/README.md b/docs/experiments/README.md
 new file mode 100644
-index 0000000000..0fddd4db18
+index 0000000..0fddd4d
 --- /dev/null
 +++ b/docs/experiments/README.md
 @@ -0,0 +1,49 @@
@@ -805,7 +805,7 @@ index 0000000000..0fddd4db18
 +```
 diff --git a/docs/roadmap.md b/docs/roadmap.md
 new file mode 100644
-index 0000000000..9664f481f5
+index 0000000..9664f48
 --- /dev/null
 +++ b/docs/roadmap.md
 @@ -0,0 +1,69 @@
@@ -880,7 +880,7 @@ index 0000000000..9664f481f5
 +  demonstrated quantitatively.
 diff --git a/scripts/27on86/apple_device_tree.py b/scripts/27on86/apple_device_tree.py
 new file mode 100644
-index 0000000000..fd3b16f1cb
+index 0000000..fd3b16f
 --- /dev/null
 +++ b/scripts/27on86/apple_device_tree.py
 @@ -0,0 +1,95 @@
@@ -981,7 +981,7 @@ index 0000000000..fd3b16f1cb
 +
 diff --git a/scripts/27on86/bootstrap-headless.py b/scripts/27on86/bootstrap-headless.py
 new file mode 100755
-index 0000000000..3fcd2e4b91
+index 0000000..3fcd2e4
 --- /dev/null
 +++ b/scripts/27on86/bootstrap-headless.py
 @@ -0,0 +1,151 @@
@@ -1138,7 +1138,7 @@ index 0000000000..3fcd2e4b91
 +        sys.exit(1)
 diff --git a/scripts/27on86/build-aarch64.sh b/scripts/27on86/build-aarch64.sh
 new file mode 100755
-index 0000000000..1c1b92937c
+index 0000000..1c1b929
 --- /dev/null
 +++ b/scripts/27on86/build-aarch64.sh
 @@ -0,0 +1,20 @@
@@ -1164,7 +1164,7 @@ index 0000000000..1c1b92937c
 +ninja -C "$build_dir" qemu-system-aarch64
 diff --git a/scripts/27on86/check-tcg-control.sh b/scripts/27on86/check-tcg-control.sh
 new file mode 100755
-index 0000000000..8bb71c17ad
+index 0000000..8bb71c1
 --- /dev/null
 +++ b/scripts/27on86/check-tcg-control.sh
 @@ -0,0 +1,59 @@
@@ -1229,7 +1229,7 @@ index 0000000000..8bb71c17ad
 +run_control 2
 diff --git a/scripts/27on86/check-vmapple-tcg.sh b/scripts/27on86/check-vmapple-tcg.sh
 new file mode 100755
-index 0000000000..5bcbaa634e
+index 0000000..5bcbaa6
 --- /dev/null
 +++ b/scripts/27on86/check-vmapple-tcg.sh
 @@ -0,0 +1,114 @@
@@ -1349,7 +1349,7 @@ index 0000000000..5bcbaa634e
 +echo "VMApple TCG smoke test: PASS"
 diff --git a/scripts/27on86/guest-headless-bootstrap.sh b/scripts/27on86/guest-headless-bootstrap.sh
 new file mode 100755
-index 0000000000..cd2f400392
+index 0000000..cd2f400
 --- /dev/null
 +++ b/scripts/27on86/guest-headless-bootstrap.sh
 @@ -0,0 +1,116 @@
@@ -1471,7 +1471,7 @@ index 0000000000..cd2f400392
 +exit 1
 diff --git a/scripts/27on86/guest-headless-workload.sh b/scripts/27on86/guest-headless-workload.sh
 new file mode 100755
-index 0000000000..4fe4739743
+index 0000000..4fe4739
 --- /dev/null
 +++ b/scripts/27on86/guest-headless-workload.sh
 @@ -0,0 +1,115 @@
@@ -1592,7 +1592,7 @@ index 0000000000..4fe4739743
 +echo "workload_status=pass"
 diff --git a/scripts/27on86/headless-sshd.conf b/scripts/27on86/headless-sshd.conf
 new file mode 100644
-index 0000000000..daff6d6087
+index 0000000..daff6d6
 --- /dev/null
 +++ b/scripts/27on86/headless-sshd.conf
 @@ -0,0 +1,12 @@
@@ -1610,7 +1610,7 @@ index 0000000000..daff6d6087
 +Subsystem sftp internal-sftp
 diff --git a/scripts/27on86/headless-sshd.plist b/scripts/27on86/headless-sshd.plist
 new file mode 100644
-index 0000000000..a429ac0f01
+index 0000000..a429ac0
 --- /dev/null
 +++ b/scripts/27on86/headless-sshd.plist
 @@ -0,0 +1,24 @@
@@ -1640,7 +1640,7 @@ index 0000000000..a429ac0f01
 +</plist>
 diff --git a/scripts/27on86/inject-xnu-boot-args.gdb b/scripts/27on86/inject-xnu-boot-args.gdb
 new file mode 100644
-index 0000000000..0091df5ee9
+index 0000000..0091df5
 --- /dev/null
 +++ b/scripts/27on86/inject-xnu-boot-args.gdb
 @@ -0,0 +1,109 @@
@@ -1755,7 +1755,7 @@ index 0000000000..0091df5ee9
 +end
 diff --git a/scripts/27on86/inject-xnu-boot-args.sh b/scripts/27on86/inject-xnu-boot-args.sh
 new file mode 100755
-index 0000000000..9138280aac
+index 0000000..9138280
 --- /dev/null
 +++ b/scripts/27on86/inject-xnu-boot-args.sh
 @@ -0,0 +1,19 @@
@@ -1780,7 +1780,7 @@ index 0000000000..9138280aac
 +exec "$gdb" -nx -q -batch -x "$script_dir/inject-xnu-boot-args.gdb"
 diff --git a/scripts/27on86/run-vmapple-tcg.sh b/scripts/27on86/run-vmapple-tcg.sh
 new file mode 100755
-index 0000000000..9e1a83a6ed
+index 0000000..9e1a83a
 --- /dev/null
 +++ b/scripts/27on86/run-vmapple-tcg.sh
 @@ -0,0 +1,181 @@
@@ -1967,7 +1967,7 @@ index 0000000000..9e1a83a6ed
 +    -device "virtio-net-pci,netdev=net0,mac=$mac"
 diff --git a/scripts/27on86/serial-command.py b/scripts/27on86/serial-command.py
 new file mode 100755
-index 0000000000..f19f3ff508
+index 0000000..f19f3ff
 --- /dev/null
 +++ b/scripts/27on86/serial-command.py
 @@ -0,0 +1,142 @@
@@ -2115,7 +2115,7 @@ index 0000000000..f19f3ff508
 +    sys.exit(main())
 diff --git a/scripts/27on86/set-aux-boot-args.py b/scripts/27on86/set-aux-boot-args.py
 new file mode 100755
-index 0000000000..cbddbdaab8
+index 0000000..cbddbda
 --- /dev/null
 +++ b/scripts/27on86/set-aux-boot-args.py
 @@ -0,0 +1,134 @@
@@ -2255,7 +2255,7 @@ index 0000000000..cbddbdaab8
 +    main()
 diff --git a/scripts/27on86/validate-headless.py b/scripts/27on86/validate-headless.py
 new file mode 100755
-index 0000000000..fde470ef2a
+index 0000000..fde470e
 --- /dev/null
 +++ b/scripts/27on86/validate-headless.py
 @@ -0,0 +1,378 @@
@@ -2639,7 +2639,7 @@ index 0000000000..fde470ef2a
 +        sys.exit(1)
 diff --git a/scripts/27on86/verify-launchd-ram.py b/scripts/27on86/verify-launchd-ram.py
 new file mode 100755
-index 0000000000..940d8b60d1
+index 0000000..940d8b6
 --- /dev/null
 +++ b/scripts/27on86/verify-launchd-ram.py
 @@ -0,0 +1,52 @@
@@ -2697,7 +2697,7 @@ index 0000000000..940d8b60d1
 +    sys.exit(main())
 diff --git a/tests/27on86/test_apple_device_tree.py b/tests/27on86/test_apple_device_tree.py
 new file mode 100644
-index 0000000000..be3dd97001
+index 0000000..be3dd97
 --- /dev/null
 +++ b/tests/27on86/test_apple_device_tree.py
 @@ -0,0 +1,63 @@
@@ -2766,7 +2766,7 @@ index 0000000000..be3dd97001
 +    unittest.main()
 diff --git a/tests/27on86/test_aux_boot_args.py b/tests/27on86/test_aux_boot_args.py
 new file mode 100755
-index 0000000000..43b4aa91a5
+index 0000000..43b4aa9
 --- /dev/null
 +++ b/tests/27on86/test_aux_boot_args.py
 @@ -0,0 +1,76 @@
@@ -2848,7 +2848,7 @@ index 0000000000..43b4aa91a5
 +    unittest.main()
 diff --git a/tests/27on86/test_serial_command.py b/tests/27on86/test_serial_command.py
 new file mode 100644
-index 0000000000..a853d98e6c
+index 0000000..a853d98
 --- /dev/null
 +++ b/tests/27on86/test_serial_command.py
 @@ -0,0 +1,89 @@
@@ -2943,7 +2943,7 @@ index 0000000000..a853d98e6c
 +    unittest.main()
 diff --git a/tests/27on86/vmapple-smoke.S b/tests/27on86/vmapple-smoke.S
 new file mode 100644
-index 0000000000..450ee556a9
+index 0000000..450ee55
 --- /dev/null
 +++ b/tests/27on86/vmapple-smoke.S
 @@ -0,0 +1,43 @@

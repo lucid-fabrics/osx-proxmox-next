@@ -1,4 +1,4 @@
-From 4339f5c895451ea84d28a11bebc0142dd7806276 Mon Sep 17 00:00:00 2001
+From b374901be7a6b4b35af582c3a48ea4acf19fd776 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Sat, 5 Dec 2026 10:00:00 -0500
 Subject: [PATCH] test(tcg): the jump cache and return stack must not outlive a
@@ -25,7 +25,7 @@ clear it on a TLBI range, and passes with the flushes in place.
  create mode 100644 tests/tcg/aarch64/system/jc-alias.c
 
 diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
-index 382c9b5..f461482 100644
+index 7bb8f7c..cf8fbd1 100644
 --- a/tests/tcg/aarch64/Makefile.softmmu-target
 +++ b/tests/tcg/aarch64/Makefile.softmmu-target
 @@ -79,6 +79,8 @@ h1-hostops: CFLAGS+=-march=armv8.2-a+crypto -O2

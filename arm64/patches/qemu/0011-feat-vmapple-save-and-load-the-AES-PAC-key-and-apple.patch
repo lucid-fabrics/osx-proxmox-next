@@ -1,4 +1,4 @@
-From dcaf397bad98948342035f669e85d18840ce4f07 Mon Sep 17 00:00:00 2001
+From a4043835f5bd84072629908360274557d03e1d9e Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): save and load the AES, PAC key and apple-gfx
@@ -17,7 +17,7 @@ before the RAM is saved and checks the config and sizes at a load.
  5 files changed, 585 insertions(+), 15 deletions(-)
 
 diff --git a/hw/display/apple-gfx-mmio.c b/hw/display/apple-gfx-mmio.c
-index d61afe2d5d..3db2cded7d 100644
+index d61afe2..3db2cde 100644
 --- a/hw/display/apple-gfx-mmio.c
 +++ b/hw/display/apple-gfx-mmio.c
 @@ -19,11 +19,42 @@
@@ -513,7 +513,7 @@ index d61afe2d5d..3db2cded7d 100644
  
      device_class_set_props(dc, apple_gfx_mmio_properties);
 diff --git a/hw/display/apple-gfx.c b/hw/display/apple-gfx.c
-index bbb69d4bae..d7d2c27004 100644
+index bbb69d4..d7d2c27 100644
 --- a/hw/display/apple-gfx.c
 +++ b/hw/display/apple-gfx.c
 @@ -23,7 +23,6 @@
@@ -635,7 +635,7 @@ index bbb69d4bae..d7d2c27004 100644
          s->holds_activity = false;
          apple_gfx_activity_end();
 diff --git a/hw/display/apple-gfx.h b/hw/display/apple-gfx.h
-index 928638a1bc..01a542d1ac 100644
+index 928638a..01a542d 100644
 --- a/hw/display/apple-gfx.h
 +++ b/hw/display/apple-gfx.h
 @@ -93,6 +93,12 @@ struct AppleGFXState {
@@ -669,7 +669,7 @@ index 928638a1bc..01a542d1ac 100644
  void apple_gfx_common_finalize(AppleGFXState *s);
  /*
 diff --git a/hw/vmapple/aes.c b/hw/vmapple/aes.c
-index 40178ac37e..c0304bdf06 100644
+index 40178ac..c0304bd 100644
 --- a/hw/vmapple/aes.c
 +++ b/hw/vmapple/aes.c
 @@ -578,11 +578,76 @@ static void aes_init(Object *obj)
@@ -750,7 +750,7 @@ index 40178ac37e..c0304bdf06 100644
  
  static const TypeInfo aes_info = {
 diff --git a/target/arm/machine.c b/target/arm/machine.c
-index 89127e5d83..c46e3d90de 100644
+index 89127e5..c46e3d9 100644
 --- a/target/arm/machine.c
 +++ b/target/arm/machine.c
 @@ -1245,6 +1245,29 @@ static int cpu_post_load(void *opaque, int version_id)

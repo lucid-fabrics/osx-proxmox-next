@@ -1,4 +1,4 @@
-From 0b43992505fefd8c4b34e45ca2e46faae4f9268c Mon Sep 17 00:00:00 2001
+From d752303a522d1c78fc5629eaea351bf9874d9ddf Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Fri, 20 Nov 2026 08:38:33 -0500
 Subject: [PATCH] perf(tcg): P102 BQL spin before blocking, env gated
@@ -9,7 +9,7 @@ Subject: [PATCH] perf(tcg): P102 BQL spin before blocking, env gated
  1 file changed, 65 insertions(+), 1 deletion(-)
 
 diff --git a/system/cpus.c b/system/cpus.c
-index 18b04b5a2a..d477636836 100644
+index f9df3d0..ce86417 100644
 --- a/system/cpus.c
 +++ b/system/cpus.c
 @@ -37,6 +37,7 @@

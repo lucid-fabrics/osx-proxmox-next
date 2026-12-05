@@ -1,4 +1,4 @@
-From 045acfbd5bbc4aaa833ff9526055d5e7d263daeb Mon Sep 17 00:00:00 2001
+From e7817b4185c9e91ba671533c4c61bfe1bbabbc16 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] perf(tcg): open the pack early and age it with
@@ -26,7 +26,7 @@ Subject: [PATCH] perf(tcg): open the pack early and age it with
  create mode 100644 tools/pcache-compact.c
 
 diff --git a/accel/tcg/p80.c b/accel/tcg/p80.c
-index 0dcb63b184..a04aafeb6a 100644
+index 0dcb63b..a04aafe 100644
 --- a/accel/tcg/p80.c
 +++ b/accel/tcg/p80.c
 @@ -276,13 +276,14 @@ static void p80_init_once(void)
@@ -47,7 +47,7 @@ index 0dcb63b184..a04aafeb6a 100644
      }
      if (getenv("P85_BC") && strstr(getenv("P85_BC"), "asidbad")) {
 diff --git a/accel/tcg/pcache-tcg.c b/accel/tcg/pcache-tcg.c
-index 44c5649875..8a34e09117 100644
+index 44c5649..8a34e09 100644
 --- a/accel/tcg/pcache-tcg.c
 +++ b/accel/tcg/pcache-tcg.c
 @@ -33,6 +33,8 @@
@@ -286,7 +286,7 @@ index 44c5649875..8a34e09117 100644
      return c && pcache_is_rw(c);
  }
 diff --git a/accel/tcg/pcache.c b/accel/tcg/pcache.c
-index d15af6b956..20f15080fe 100644
+index d15af6b..20f1508 100644
 --- a/accel/tcg/pcache.c
 +++ b/accel/tcg/pcache.c
 @@ -17,10 +17,13 @@
@@ -1104,7 +1104,7 @@ index d15af6b956..20f15080fe 100644
 +}
  #endif /* CONFIG_LINUX */
 diff --git a/accel/tcg/pcache.h b/accel/tcg/pcache.h
-index 48c9b29399..e8bc9e9add 100644
+index 48c9b29..e8bc9e9 100644
 --- a/accel/tcg/pcache.h
 +++ b/accel/tcg/pcache.h
 @@ -137,4 +137,39 @@ bool pcache_store(PCache *c, const PCacheNew *n);
@@ -1148,7 +1148,7 @@ index 48c9b29399..e8bc9e9add 100644
 +
  #endif
 diff --git a/tests/unit/test-pcache.c b/tests/unit/test-pcache.c
-index 66c8e67acd..2712db7317 100644
+index 66c8e67..2712db7 100644
 --- a/tests/unit/test-pcache.c
 +++ b/tests/unit/test-pcache.c
 @@ -536,11 +536,319 @@ static void test_half_created(void)
@@ -1482,7 +1482,7 @@ index 66c8e67acd..2712db7317 100644
      return g_test_run();
  }
 diff --git a/tools/meson.build b/tools/meson.build
-index e69de29bb2..9c1447f7a5 100644
+index e69de29..9c1447f 100644
 --- a/tools/meson.build
 +++ b/tools/meson.build
 @@ -0,0 +1,5 @@
@@ -1493,7 +1493,7 @@ index e69de29bb2..9c1447f7a5 100644
 +endif
 diff --git a/tools/pcache-compact.c b/tools/pcache-compact.c
 new file mode 100644
-index 0000000000..97d3e54176
+index 0000000..97d3e54
 --- /dev/null
 +++ b/tools/pcache-compact.c
 @@ -0,0 +1,83 @@

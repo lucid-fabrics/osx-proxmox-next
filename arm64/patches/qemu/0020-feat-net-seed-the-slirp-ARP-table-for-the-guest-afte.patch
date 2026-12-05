@@ -1,4 +1,4 @@
-From e475148e2f569c6d3562021b12990e8f94a19cef Mon Sep 17 00:00:00 2001
+From 2b94095190ae58489e52493183a031312195d61a Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(net): seed the slirp ARP table for the guest after
@@ -14,7 +14,7 @@ disables it.
  1 file changed, 129 insertions(+)
 
 diff --git a/net/slirp.c b/net/slirp.c
-index 9e9941fe73..62e902834a 100644
+index 9e9941f..62e9028 100644
 --- a/net/slirp.c
 +++ b/net/slirp.c
 @@ -87,8 +87,19 @@ struct GuestFwd {

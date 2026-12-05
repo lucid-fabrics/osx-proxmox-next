@@ -1,4 +1,4 @@
-From f9135a7cd4af4d93a6a89f24ff51eafc45c93291 Mon Sep 17 00:00:00 2001
+From dbd9a3cb14ce6c6369c782d0a65a87af5a5e8255 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): add the ambrosia=on machine layout
@@ -19,7 +19,7 @@ doorbell and no SME.
  create mode 100644 hw/vmapple/rtc.c
 
 diff --git a/hw/display/apple-gfx-mmio.c b/hw/display/apple-gfx-mmio.c
-index 3db2cded7d..d97ecef819 100644
+index 3db2cde..d97ecef 100644
 --- a/hw/display/apple-gfx-mmio.c
 +++ b/hw/display/apple-gfx-mmio.c
 @@ -66,6 +66,8 @@ struct AppleGFXMMIOState {
@@ -71,7 +71,7 @@ index 3db2cded7d..d97ecef819 100644
                       disable_argument_buffers, false),
      /*
 diff --git a/hw/vmapple/Kconfig b/hw/vmapple/Kconfig
-index 2aa1a9b8ca..ed055c561a 100644
+index 2aa1a9b..ed055c5 100644
 --- a/hw/vmapple/Kconfig
 +++ b/hw/vmapple/Kconfig
 @@ -11,6 +11,9 @@ config VMAPPLE_CFG
@@ -93,7 +93,7 @@ index 2aa1a9b8ca..ed055c561a 100644
      imply MAC_PVG_MMIO
      select VMAPPLE_VIRTIO_BLK
 diff --git a/hw/vmapple/meson.build b/hw/vmapple/meson.build
-index 518d304798..99a6c8801b 100644
+index 518d304..99a6c88 100644
 --- a/hw/vmapple/meson.build
 +++ b/hw/vmapple/meson.build
 @@ -4,5 +4,6 @@ system_ss.add(when: 'CONFIG_VMAPPLE_AES',  if_true: files('aes.c'))
@@ -105,7 +105,7 @@ index 518d304798..99a6c8801b 100644
  specific_ss.add(when: 'CONFIG_VMAPPLE',     if_true: files('vmapple.c', 'iofence-patch.c', 'iofence-match.c'))
 diff --git a/hw/vmapple/rtc.c b/hw/vmapple/rtc.c
 new file mode 100644
-index 0000000000..0a4f880913
+index 0000000..0a4f880
 --- /dev/null
 +++ b/hw/vmapple/rtc.c
 @@ -0,0 +1,196 @@
@@ -306,7 +306,7 @@ index 0000000000..0a4f880913
 +
 +type_init(vmapple_rtc_register_types)
 diff --git a/hw/vmapple/trace-events b/hw/vmapple/trace-events
-index 62680bcbcf..4340e71162 100644
+index 62680bc..4340e71 100644
 --- a/hw/vmapple/trace-events
 +++ b/hw/vmapple/trace-events
 @@ -23,3 +23,7 @@ bdif_vblk_read(const char *dev, uint64_t addr, uint64_t offset, uint32_t len, in
@@ -318,7 +318,7 @@ index 62680bcbcf..4340e71162 100644
 +vmapple_rtc_read(uint64_t offset, uint32_t size, uint64_t value) "offset=0x%"PRIx64" size=0x%x value=0x%"PRIx64
 +vmapple_rtc_write(uint64_t offset, uint32_t size, uint64_t value) "offset=0x%"PRIx64" size=0x%x value=0x%"PRIx64
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index 8bd509a6c8..057696ad09 100644
+index 8bd509a..057696a 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -46,6 +46,7 @@
@@ -468,7 +468,7 @@ index 8bd509a6c8..057696ad09 100644
                               vmapple_get_run_installer,
                               vmapple_set_run_installer);
 diff --git a/include/hw/vmapple/vmapple.h b/include/hw/vmapple/vmapple.h
-index 01a59af698..01861d9feb 100644
+index 01a59af..01861d9 100644
 --- a/include/hw/vmapple/vmapple.h
 +++ b/include/hw/vmapple/vmapple.h
 @@ -18,6 +18,8 @@

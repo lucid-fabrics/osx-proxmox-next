@@ -1,4 +1,4 @@
-From 99cc3d27fe4451e5e5bfaf758eb8d417c88aef5e Mon Sep 17 00:00:00 2001
+From 6b3a1f4d0734dda8d971d8c4718def27d395bf4b Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): build apple-gfx-mmio on reims-vgpu for TCG
@@ -31,7 +31,7 @@ device config so create_gfx sees MAC_PVG_MMIO.
 
 diff --git a/hw/display/apple-gfx-activity-stub.c b/hw/display/apple-gfx-activity-stub.c
 new file mode 100644
-index 0000000000..6f1eef8807
+index 0000000..6f1eef8
 --- /dev/null
 +++ b/hw/display/apple-gfx-activity-stub.c
 @@ -0,0 +1,19 @@
@@ -56,7 +56,7 @@ index 0000000000..6f1eef8807
 +}
 diff --git a/hw/display/apple-gfx-mmio.c b/hw/display/apple-gfx-mmio.c
 new file mode 100644
-index 0000000000..d61afe2d5d
+index 0000000..d61afe2
 --- /dev/null
 +++ b/hw/display/apple-gfx-mmio.c
 @@ -0,0 +1,245 @@
@@ -307,7 +307,7 @@ index 0000000000..d61afe2d5d
 +DEFINE_TYPES(apple_gfx_mmio_types)
 diff --git a/hw/display/apple-gfx-mmio.m b/hw/display/apple-gfx-mmio.m
 deleted file mode 100644
-index 58beaadd1f..0000000000
+index 58beaad..0000000
 --- a/hw/display/apple-gfx-mmio.m
 +++ /dev/null
 @@ -1,285 +0,0 @@
@@ -598,7 +598,7 @@ index 58beaadd1f..0000000000
 -DEFINE_TYPES(apple_gfx_mmio_types)
 diff --git a/hw/display/apple-gfx-pci.m b/hw/display/apple-gfx-pci.m
 deleted file mode 100644
-index b0694f4cb8..0000000000
+index b0694f4..0000000
 --- a/hw/display/apple-gfx-pci.m
 +++ /dev/null
 @@ -1,157 +0,0 @@
@@ -761,7 +761,7 @@ index b0694f4cb8..0000000000
 -
 diff --git a/hw/display/apple-gfx.c b/hw/display/apple-gfx.c
 new file mode 100644
-index 0000000000..bbb69d4bae
+index 0000000..bbb69d4
 --- /dev/null
 +++ b/hw/display/apple-gfx.c
 @@ -0,0 +1,1221 @@
@@ -1987,7 +1987,7 @@ index 0000000000..bbb69d4bae
 +    .set   = apple_gfx_set_display_mode,
 +};
 diff --git a/hw/display/apple-gfx.h b/hw/display/apple-gfx.h
-index 3197bd853d..928638a1bc 100644
+index 3197bd8..928638a 100644
 --- a/hw/display/apple-gfx.h
 +++ b/hw/display/apple-gfx.h
 @@ -1,6 +1,6 @@
@@ -2157,7 +2157,7 @@ index 3197bd853d..928638a1bc 100644
 -
 diff --git a/hw/display/apple-gfx.m b/hw/display/apple-gfx.m
 deleted file mode 100644
-index be0061b9db..0000000000
+index be0061b..0000000
 --- a/hw/display/apple-gfx.m
 +++ /dev/null
 @@ -1,880 +0,0 @@
@@ -3042,7 +3042,7 @@ index be0061b9db..0000000000
 -    .set   = apple_gfx_set_display_mode,
 -};
 diff --git a/hw/display/meson.build b/hw/display/meson.build
-index ffecedbf70..9fa0122ab0 100644
+index ffecedb..9fa0122 100644
 --- a/hw/display/meson.build
 +++ b/hw/display/meson.build
 @@ -62,8 +62,15 @@ system_ss.add(when: 'CONFIG_ARTIST', if_true: files('artist.c'))
@@ -3064,10 +3064,10 @@ index ffecedbf70..9fa0122ab0 100644
  if config_all_devices.has_key('CONFIG_VIRTIO_GPU')
    virtio_gpu_ss = ss.source_set()
 diff --git a/hw/display/trace-events b/hw/display/trace-events
-index 4bfc457fba..d86f2b38e7 100644
+index c5e7e42..8861899 100644
 --- a/hw/display/trace-events
 +++ b/hw/display/trace-events
-@@ -197,16 +197,9 @@ dm163_leds(int led, uint32_t value) "led %d: 0x%x"
+@@ -198,16 +198,9 @@ dm163_leds(int led, uint32_t value) "led %d: 0x%x"
  dm163_channels(int channel, uint8_t value) "channel %d: 0x%x"
  dm163_refresh_rate(uint32_t rr) "refresh rate %d"
  
@@ -3085,7 +3085,7 @@ index 4bfc457fba..d86f2b38e7 100644
  apple_gfx_raise_irq(uint32_t vector) "vector=0x%x"
  apple_gfx_new_frame(void) ""
  apple_gfx_mode_change(uint64_t x, uint64_t y) "x=%"PRId64" y=%"PRId64
-@@ -216,13 +209,11 @@ apple_gfx_cursor_move(void) ""
+@@ -217,13 +210,11 @@ apple_gfx_cursor_move(void) ""
  apple_gfx_common_init(const char *device_name, size_t mmio_size) "device: %s; MMIO size: %zu bytes"
  apple_gfx_common_realize_modes_property(uint32_t num_modes) "using %u modes supplied by 'display-modes' device property"
  apple_gfx_display_mode(uint32_t mode_idx, uint16_t width_px, uint16_t height_px) "mode %2"PRIu32": %4"PRIu16"x%4"PRIu16
@@ -3104,7 +3104,7 @@ index 4bfc457fba..d86f2b38e7 100644
 +
  
 diff --git a/hw/vmapple/vmapple.c b/hw/vmapple/vmapple.c
-index f52bbd8e14..54b8ab805f 100644
+index f52bbd8..54b8ab8 100644
 --- a/hw/vmapple/vmapple.c
 +++ b/hw/vmapple/vmapple.c
 @@ -15,6 +15,7 @@
@@ -3116,10 +3116,10 @@ index f52bbd8e14..54b8ab805f 100644
  #include "qemu/bitops.h"
  #include "qemu/cutils.h"
 diff --git a/meson.build b/meson.build
-index 49a5baf5b5..a8c5cec9be 100644
+index 38bb8b4..a21792c 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -849,8 +849,6 @@ elif host_os == 'darwin'
+@@ -854,8 +854,6 @@ elif host_os == 'darwin'
    coref = dependency('appleframeworks', modules: 'CoreFoundation')
    iokit = dependency('appleframeworks', modules: 'IOKit', required: false)
    host_dsosuf = '.dylib'
@@ -3128,7 +3128,7 @@ index 49a5baf5b5..a8c5cec9be 100644
  elif host_os == 'sunos'
    socket = [cc.find_library('socket'),
              cc.find_library('nsl'),
-@@ -866,6 +864,13 @@ elif host_os == 'openbsd'
+@@ -871,6 +869,13 @@ elif host_os == 'openbsd'
    endif
  endif
  
@@ -3142,7 +3142,7 @@ index 49a5baf5b5..a8c5cec9be 100644
  ###############################################
  # Host-specific configuration of accelerators #
  ###############################################
-@@ -3388,7 +3393,11 @@ foreach target : target_dirs
+@@ -3395,7 +3400,11 @@ foreach target : target_dirs
  
      # PVG is not cross-architecture.  Use accelerator_targets as a proxy to
      # figure out which target can support PVG on this host
