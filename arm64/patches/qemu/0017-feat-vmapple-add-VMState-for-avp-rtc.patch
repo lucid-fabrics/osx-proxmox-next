@@ -1,4 +1,4 @@
-From 606c91b5ce579fd562b90fe82f0bc526b03bcdb8 Mon Sep 17 00:00:00 2001
+From 6b1797a2a1682141e8a4fa561ac23a7d5bc011c6 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): add VMState for avp-rtc

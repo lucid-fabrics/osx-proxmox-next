@@ -1,4 +1,4 @@
-From 1d259f87537ecd6b627d0394fb50ea39a635d704 Mon Sep 17 00:00:00 2001
+From 9a460ce79a5a981361f3208d23efa5ff5079a0d5 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(arm): implement the Apple vmapple PAC key hypercalls
@@ -184,10 +184,10 @@ index 931095ca18..c5c71ec6bb 100644
          ret = QEMU_PSCI_VERSION_1_1;
          break;
 diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
-index 3f30be6c5d..55fa0102e4 100644
+index 2e90c9e532..f7467eb5b1 100644
 --- a/tests/tcg/aarch64/Makefile.softmmu-target
 +++ b/tests/tcg/aarch64/Makefile.softmmu-target
-@@ -114,6 +114,28 @@ run-pauth-3:
+@@ -118,6 +118,28 @@ run-pauth-3:
  	$(call skip-test, "RUN of pauth-3", "not built")
  endif
  

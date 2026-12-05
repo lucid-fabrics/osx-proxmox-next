@@ -1,4 +1,4 @@
-From 38aaa62ac5aa70607966daec9e5f3e7086f4b62e Mon Sep 17 00:00:00 2001
+From fbd6234f3080749da071ea851b3907952b53dd5d Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(arm): start PSCI CPU_ON targets on the caller's PAuth

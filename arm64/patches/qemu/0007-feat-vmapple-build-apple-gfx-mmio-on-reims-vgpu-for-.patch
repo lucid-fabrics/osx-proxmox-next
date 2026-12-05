@@ -1,4 +1,4 @@
-From 99cc3d27fe4451e5e5bfaf758eb8d417c88aef5e Mon Sep 17 00:00:00 2001
+From 6587e5858a3a4ef512db986eb7d72dd85d6f19f4 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): build apple-gfx-mmio on reims-vgpu for TCG
@@ -3064,10 +3064,10 @@ index ffecedbf70..9fa0122ab0 100644
  if config_all_devices.has_key('CONFIG_VIRTIO_GPU')
    virtio_gpu_ss = ss.source_set()
 diff --git a/hw/display/trace-events b/hw/display/trace-events
-index 4bfc457fba..d86f2b38e7 100644
+index c5e7e42af2..886189922d 100644
 --- a/hw/display/trace-events
 +++ b/hw/display/trace-events
-@@ -197,16 +197,9 @@ dm163_leds(int led, uint32_t value) "led %d: 0x%x"
+@@ -198,16 +198,9 @@ dm163_leds(int led, uint32_t value) "led %d: 0x%x"
  dm163_channels(int channel, uint8_t value) "channel %d: 0x%x"
  dm163_refresh_rate(uint32_t rr) "refresh rate %d"
  
@@ -3085,7 +3085,7 @@ index 4bfc457fba..d86f2b38e7 100644
  apple_gfx_raise_irq(uint32_t vector) "vector=0x%x"
  apple_gfx_new_frame(void) ""
  apple_gfx_mode_change(uint64_t x, uint64_t y) "x=%"PRId64" y=%"PRId64
-@@ -216,13 +209,11 @@ apple_gfx_cursor_move(void) ""
+@@ -217,13 +210,11 @@ apple_gfx_cursor_move(void) ""
  apple_gfx_common_init(const char *device_name, size_t mmio_size) "device: %s; MMIO size: %zu bytes"
  apple_gfx_common_realize_modes_property(uint32_t num_modes) "using %u modes supplied by 'display-modes' device property"
  apple_gfx_display_mode(uint32_t mode_idx, uint16_t width_px, uint16_t height_px) "mode %2"PRIu32": %4"PRIu16"x%4"PRIu16
@@ -3116,10 +3116,10 @@ index f52bbd8e14..54b8ab805f 100644
  #include "qemu/bitops.h"
  #include "qemu/cutils.h"
 diff --git a/meson.build b/meson.build
-index 49a5baf5b5..a8c5cec9be 100644
+index 38bb8b462c..a21792cc5f 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -849,8 +849,6 @@ elif host_os == 'darwin'
+@@ -854,8 +854,6 @@ elif host_os == 'darwin'
    coref = dependency('appleframeworks', modules: 'CoreFoundation')
    iokit = dependency('appleframeworks', modules: 'IOKit', required: false)
    host_dsosuf = '.dylib'
@@ -3128,7 +3128,7 @@ index 49a5baf5b5..a8c5cec9be 100644
  elif host_os == 'sunos'
    socket = [cc.find_library('socket'),
              cc.find_library('nsl'),
-@@ -866,6 +864,13 @@ elif host_os == 'openbsd'
+@@ -871,6 +869,13 @@ elif host_os == 'openbsd'
    endif
  endif
  
@@ -3142,7 +3142,7 @@ index 49a5baf5b5..a8c5cec9be 100644
  ###############################################
  # Host-specific configuration of accelerators #
  ###############################################
-@@ -3388,7 +3393,11 @@ foreach target : target_dirs
+@@ -3395,7 +3400,11 @@ foreach target : target_dirs
  
      # PVG is not cross-architecture.  Use accelerator_targets as a proxy to
      # figure out which target can support PVG on this host

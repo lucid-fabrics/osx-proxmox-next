@@ -1,4 +1,4 @@
-From 159480904e3b32fb7197507c26967d6fe77785db Mon Sep 17 00:00:00 2001
+From 03346710dc3d4bf5b0dffcd4d95bd70f0fd8bfdd Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimhanna@gmail.com>
 Date: Fri, 4 Dec 2026 16:25:00 -0500
 Subject: [PATCH] perf(tcg): keep the jump cache page block at 64 entries
@@ -18,6 +18,7 @@ number.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/accel/tcg/tb-hash.h b/accel/tcg/tb-hash.h
+index f7b159f04c..513fe8190f 100644
 --- a/accel/tcg/tb-hash.h
 +++ b/accel/tcg/tb-hash.h
 @@ -31,7 +31,7 @@
@@ -29,4 +30,3 @@ diff --git a/accel/tcg/tb-hash.h b/accel/tcg/tb-hash.h
  #define TB_JMP_PAGE_SIZE (1 << TB_JMP_PAGE_BITS)
  #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
  #define TB_JMP_PAGE_MASK (TB_JMP_CACHE_SIZE - TB_JMP_PAGE_SIZE)
- 

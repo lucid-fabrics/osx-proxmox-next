@@ -1,4 +1,4 @@
-From 4d79bd71ff73d5d0a3d56f16f1fd534023f67e8a Mon Sep 17 00:00:00 2001
+From 851c48ee13ce9b730c954af91bd9adc38aa0df8f Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): patch IOSurface createFence for any known
@@ -14,9 +14,9 @@ Rescans when the kext text is in RAM twice. The scan looks at
 the low 256 MiB first, where the boot kernel collection lands, and
 walks the rest of RAM only when it is not there.
 ---
- hw/vmapple/iofence-match.c         | 354 +++++++++++++++++++++++++++++++
+ hw/vmapple/iofence-match.c         | 354 +++++++++++++++++++++++++++++
  hw/vmapple/iofence-match.h         |  56 +++++
- hw/vmapple/iofence-patch.c         | 183 ++++++++++++++++
+ hw/vmapple/iofence-patch.c         | 183 +++++++++++++++
  hw/vmapple/meson.build             |   2 +-
  hw/vmapple/vmapple.c               |   2 +
  include/hw/vmapple/iofence-patch.h |  14 ++
@@ -28,7 +28,7 @@ walks the rest of RAM only when it is not there.
 
 diff --git a/hw/vmapple/iofence-match.c b/hw/vmapple/iofence-match.c
 new file mode 100644
-index 0000000000..4288fc64f2d128edf88b1267690c3911153827e0
+index 0000000000..4288fc64f2
 --- /dev/null
 +++ b/hw/vmapple/iofence-match.c
 @@ -0,0 +1,354 @@

@@ -1,4 +1,4 @@
-From ea1a9eae5ce1146c28f4b247ed85d6bb0dcfd397 Mon Sep 17 00:00:00 2001
+From 6bfdcd3bbfed16aa4f87045804ab0c74ff5bc643 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimhanna@gmail.com>
 Date: Fri, 4 Dec 2026 16:30:00 -0500
 Subject: [PATCH] perf(tcg): stop clearing the jump cache on a TLBI range
@@ -16,13 +16,14 @@ about 19k cycles per vCPU with the clear and about 5 to 7k without it.
 The page flush keeps clearing the block, since that is the path a code
 write or an I-cache invalidate uses to drop translations of one page.
 ---
- accel/tcg/cputlb.c | 45 ++++++++++++++++-----------------------------
- 1 file changed, 16 insertions(+), 29 deletions(-)
+ accel/tcg/cputlb.c | 33 ++++++++-------------------------
+ 1 file changed, 8 insertions(+), 25 deletions(-)
 
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index adc09e9b07..d0896d5d2f 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
-@@ -1029,7 +1029,6 @@
+@@ -1029,7 +1029,6 @@ static void tlb_flush_range_by_mmuidx_async_0(CPUState *cpu,
                                                TLBFlushRangeData d)
  {
      int mmu_idx;
@@ -30,7 +31,7 @@ diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
  
      assert_cpu_is_self(cpu);
  
-@@ -1040,36 +1039,20 @@
+@@ -1040,36 +1039,20 @@ static void tlb_flush_range_by_mmuidx_async_0(CPUState *cpu,
      qemu_spin_lock(&cpu->neg.tlb.c.lock);
      for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
          if ((d.idxmap >> mmu_idx) & 1) {
@@ -44,14 +45,7 @@ diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
      /*
 -     * If the length is larger than the jump cache size, then it will take
 -     * longer to clear each entry individually than it will to clear it all.
-+     * A range flush comes from a guest TLBI: it drops translation entries,
-+     * not translated code, so the blocks stay valid in the hash table.  A
-+     * block removal drops its own jump cache entries (tb_jmp_cache_inval_tb),
-+     * and a jump cache hit is validated against pc and cs_base, so clearing
-+     * one 64-entry block of the 1 MiB jump cache for every page of the range
-+     * is overhead: on the arm64 lab runner it was about 13k cycles of the
-+     * 19k one flush cost.
-      */
+-     */
 -    if (large || d.len >= (TARGET_PAGE_SIZE * TB_JMP_CACHE_SIZE)) {
 -        tcg_flush_jmp_cache(cpu);
 -        tcg_flush_ras(cpu);
@@ -64,7 +58,14 @@ diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
 -     * is not a multiple of the target page when the guest granule is
 -     * smaller (the range was widened only at its start), so round it up:
 -     * the last page may be partly covered.
--     */
++     * A range flush comes from a guest TLBI: it drops translation entries,
++     * not translated code, so the blocks stay valid in the hash table.  A
++     * block removal drops its own jump cache entries (tb_jmp_cache_inval_tb),
++     * and a jump cache hit is validated against pc and cs_base, so clearing
++     * one 64-entry block of the 1 MiB jump cache for every page of the range
++     * is overhead: on the arm64 lab runner it was about 13k cycles of the
++     * 19k one flush cost.
+      */
 -    d.addr -= TARGET_PAGE_SIZE;
 -    for (vaddr i = 0,
 -         n = (d.len + TARGET_PAGE_SIZE - 1) / TARGET_PAGE_SIZE + 1;
@@ -75,4 +76,3 @@ diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
  }
  
  static void tlb_flush_range_by_mmuidx_async_1(CPUState *cpu,
- 

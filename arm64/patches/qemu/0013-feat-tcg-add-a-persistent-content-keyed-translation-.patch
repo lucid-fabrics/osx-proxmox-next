@@ -1,4 +1,4 @@
-From 8176a21e579be850d62de835ce5d658225fc41da Mon Sep 17 00:00:00 2001
+From 55a3878429999e37a139724c88bd19690304dd9f Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(tcg): add a persistent, content keyed translation pack
@@ -2228,7 +2228,7 @@ index 7186c10cf0..f168d3cab3 100644
          tcg_get_splitwx, tcg_set_splitwx);
      object_class_property_set_description(oc, "split-wx",
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 11fdfec635..2da75154a1 100644
+index 4d2656645e..27d3a4981d 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -38,6 +38,7 @@
@@ -2385,7 +2385,7 @@ index 11fdfec635..2da75154a1 100644
  #ifdef CONFIG_SOFTMMU
      /* Before the code is read, see tb_link_page() */
      tb_smc_gen_begin();
-@@ -326,6 +459,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -325,6 +458,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
   restart_translate:
      trace_translate_block(tb, s.pc, tb->tc.ptr);
  
@@ -2405,7 +2405,7 @@ index 11fdfec635..2da75154a1 100644
      gen_code_size = setjmp_gen_code(env, tb, s.pc, host_pc, &max_insns, &ti);
      if (unlikely(gen_code_size < 0)) {
          switch (gen_code_size) {
-@@ -399,6 +545,27 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -398,6 +544,27 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
          tb_unlock_pages(tb);
          goto buffer_overflow;
      }
@@ -2433,7 +2433,7 @@ index 11fdfec635..2da75154a1 100644
      tb->tc.size = gen_code_size;
  
      /*
-@@ -407,7 +574,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+@@ -406,7 +573,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
       */
      perf_report_code(s.pc, tb, tcg_splitwx_to_rx(gen_code_buf));
  
@@ -2577,7 +2577,7 @@ index b56e3359cd..159bdccc63 100644
      .guest_default_memory_order = 0,
  
 diff --git a/tcg/tcg.c b/tcg/tcg.c
-index f294480d5e..12369cf1d4 100644
+index 92c145812a..16d1307cb3 100644
 --- a/tcg/tcg.c
 +++ b/tcg/tcg.c
 @@ -666,9 +666,26 @@ typedef struct TCGLabelPoolData {
@@ -2643,7 +2643,7 @@ index f294480d5e..12369cf1d4 100644
      new_pool_insert(s, n);
  }
  
-@@ -1946,6 +1976,8 @@ void tcg_func_start(TCGContext *s)
+@@ -1952,6 +1982,8 @@ void tcg_func_start(TCGContext *s)
      s->nb_ops = 0;
      s->nb_labels = 0;
      s->current_frame_offset = s->frame_start;
@@ -2905,10 +2905,10 @@ index 0000000000..193ab9eb82
 +rm -rf $W
 +! grep -q ',WRONG$' $OUT
 diff --git a/tests/unit/meson.build b/tests/unit/meson.build
-index dc3fb954c0..a201c3a8f0 100644
+index 885df4c0d6..812fe2b0b7 100644
 --- a/tests/unit/meson.build
 +++ b/tests/unit/meson.build
-@@ -207,3 +207,18 @@ foreach test_name, extra: tests
+@@ -208,3 +208,18 @@ foreach test_name, extra: tests
         priority: slow_tests.get(test_name, 30),
         suite: ['unit'])
  endforeach

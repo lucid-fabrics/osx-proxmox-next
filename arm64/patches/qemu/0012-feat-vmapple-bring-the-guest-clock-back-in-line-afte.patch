@@ -1,4 +1,4 @@
-From cc3ae0f2f3e23ec904cf41e7d9bdc630c303411c Mon Sep 17 00:00:00 2001
+From 65d28a0682b10301071f5b8887dd641ec97ba6b7 Mon Sep 17 00:00:00 2001
 From: wmehanna <wassimmehanna@gmail.com>
 Date: Thu, 19 Nov 2026 18:43:11 -0500
 Subject: [PATCH] feat(vmapple): bring the guest clock back in line after a
@@ -324,7 +324,7 @@ index 3e48283ccb..ed0a952a93 100644
  
  #define ARM_AFF0_SHIFT 0
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index bd23343ca7..edacd37308 100644
+index 68a25d77a6..9415152dea 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
 @@ -1389,7 +1389,7 @@ uint64_t gt_get_countervalue(CPUARMState *env)
@@ -336,7 +336,7 @@ index bd23343ca7..edacd37308 100644
  }
  
  static void gt_update_gicv5_ppi(CPUARMState *env, int timeridx, bool level)
-@@ -1576,14 +1576,11 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
+@@ -1577,14 +1577,11 @@ static void gt_recalc_timer(ARMCPU *cpu, int timeridx)
          /*
           * Note that the desired next expiry time might be beyond the
           * signed-64-bit range of a QEMUTimer -- in this case we just
