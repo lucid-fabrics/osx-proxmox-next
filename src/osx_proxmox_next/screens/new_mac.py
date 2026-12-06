@@ -143,8 +143,9 @@ class NewMacScreen(OsxScreen):
         macos = "tahoe" if self.state.is_arm64 else self.state.macos   # the arm64 runner is sized like the newest Mac
         presets = build_presets(macos, self.base_cores, self.base_memory_mb,
                                 facts.host_cores, facts.host_memory_mb)
-        if self.state.is_arm64:   # the runner's disk is its own default, not the Mac's
-            presets["balanced"] = dataclasses.replace(presets["balanced"], disk_gb=arm64.DEFAULT_DISK_GB)
+        if self.state.is_arm64:   # every runner size gets at least the runner's own disk default, not the Mac's
+            presets = {key: dataclasses.replace(p, disk_gb=max(p.disk_gb, arm64.DEFAULT_DISK_GB))
+                       for key, p in presets.items()}
         return presets
 
     def _free_disk(self) -> int | None:

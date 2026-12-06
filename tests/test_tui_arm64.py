@@ -89,7 +89,10 @@ async def test_the_arm64_runner_disk_defaults_to_200_gb(monkeypatch):
     app = NextApp()
     async with app.run_test(size=SIZE) as pilot:
         screen = await open_arm64(pilot, app)
-        assert screen._presets()["balanced"].disk_gb == 200
+        presets = screen._presets()
+        assert presets["balanced"].disk_gb == 200
+        assert presets["light"].disk_gb >= 200
+        assert presets["heavy"].disk_gb == 256
         screen.query_one("#r-macos", ChoiceRow).focus()
         await pilot.press("left")            # a real Mac keeps its own size
         await pilot.pause(0.1)
