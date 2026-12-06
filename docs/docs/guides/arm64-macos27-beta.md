@@ -27,7 +27,7 @@ Every runner gets a login: the wizard makes an ed25519 key on the Proxmox host (
 ```
 host     x86-64 Proxmox VE 8.1 or newer, 6 free cores or more (16 threads is the comfortable size)
 RAM      runner 12 GB with a 6 GB guest (10 GB is the floor; the restore can OOM there); 24 GB or more on the host is better
-disk     120 GB on the storage you pick (build tree, the macOS disk, the translation cache, one snapshot)
+disk     200 GB (thin, discard on) on the storage you pick (build tree, the macOS disk, the translation cache, one snapshot); a finished runner uses about 105 GB
 Apple    no Mac session: the aux image is written on the runner when missing; a KDK directory and a golden LocalPolicy img4 are passed as local files (see below)
 storage  a storage with the Snippets content type (the local one by default), for the runner's cloud-init file
 network  the runner downloads from cloud.debian.org, github.com, gitlab.com and Apple's servers
