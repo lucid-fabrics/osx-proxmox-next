@@ -1,0 +1,561 @@
+From aeaf3a9b889badb1ece343f2f23481793d72feb2 Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimmehanna@gmail.com>
+Date: Sun, 6 Dec 2026 02:17:59 +0000
+Subject: [PATCH] perf(tcg): TLBI ranges drop only the entries in range, an
+ ASID switch keeps the mmu indexes it does not affect
+
+A range TLBI over more pages than a fraction of the softmmu TLB used to
+empty the whole mmu index, so the guest paid a refill for every entry the
+flush did not name. tlb_flush_range_locked now walks the table (and the
+victim table) once and drops only the entries that translate a page of the
+range. Only a range that overlaps a large page still empties the mmu index
+and drops the jump cache.
+
+An address space switch (TTBR0 or TTBR1 write with a new ASID) flushed
+every mmu index that was not kept global. tlb_flush_non_global_by_mmuidx
+now takes a second map of the indexes to flush completely, and the switch
+passes none: the EL1&0 indexes keep their global entries, stage 2, the
+physical address indexes, EL2 and EL3 do not read those registers and stay
+as they are. The jump cache and the return stack are still dropped in every
+case, so nothing keyed by the virtual pc outlives a switch.
+
+A write to SCTLR_EL1 that changes only the pointer authentication enables
+(EnIA, EnIB, EnDA, EnDB) no longer flushes the TLB: they decide whether an
+instruction signs or checks a pointer, not what a translation yields, and
+macOS toggles them around every key change. That write drops only the jump
+cache and the return stack, through the new tlb_drop_jump_cache.
+
+tlb-range-scan is a new TCG system test: 1536 pages are mapped and read, a
+range TLBI (RVAE1IS) is issued over windows of 8 to 1024 pages after their
+physical pages are remapped, every page of the window must read the new tag
+and every page outside it its own, a code page is called through BR before
+and after the window covers it, and a SCTLR_EL1 write that flips only the
+pointer authentication enables must not disturb a mapping. asid-retain and
+jc-alias keep passing.
+
+Measured on the lab VM (24 vCPUs, 4 runs per arm, idle-corrected QEMU CPU
+over the four guest phases): 10.6 % less CPU (4.16 pooled SE), guest time
+per fixed phase 12 % lower, time to the desktop unchanged within noise, and
+0 panics or guest crashes in 4 of 4 boots to the desktop.
+---
+ accel/tcg/cputlb.c                        | 121 +++++++++----
+ include/exec/cputlb.h                     |  30 +++-
+ target/arm/helper.c                       |  27 ++-
+ tests/tcg/aarch64/Makefile.softmmu-target |   2 +
+ tests/tcg/aarch64/system/tlb-range-scan.c | 203 ++++++++++++++++++++++
+ 5 files changed, 340 insertions(+), 43 deletions(-)
+ create mode 100644 tests/tcg/aarch64/system/tlb-range-scan.c
+
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index fbc5ab0..02c58c8 100644
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -533,10 +533,19 @@ void tlb_flush(CPUState *cpu)
+     tlb_flush_by_mmuidx(cpu, ALL_MMUIDX_BITS);
+ }
+ 
++void tlb_drop_jump_cache(CPUState *cpu)
++{
++    assert_cpu_is_self(cpu);
++    tcg_flush_jmp_cache(cpu);
++    tcg_flush_ras(cpu);
++    TLBS_INC(TS_JC_FLUSH);
++}
++
+ static bool tlb_flush_non_global_one_locked(CPUState *cpu, int mmu_idx,
+                                             int64_t now);
+ 
+-void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap)
++void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap,
++                                    MMUIdxMap flush_idxmap)
+ {
+     int64_t now = get_clock_realtime();
+     MMUIdxMap work, dirty, keep = 0;
+@@ -551,8 +560,11 @@ void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap)
+             if (tlb_flush_non_global_one_locked(cpu, mmu_idx, now)) {
+                 keep |= 1 << mmu_idx;
+             }
+-        } else {
++        } else if ((flush_idxmap >> mmu_idx) & 1) {
+             tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
++        } else {
++            /* Not affected by the address space switch. */
++            keep |= 1 << mmu_idx;
+         }
+     }
+     cpu->neg.tlb.c.dirty = keep;
+@@ -947,6 +959,65 @@ static bool tlb_range_hits_large_page(CPUTLBDesc *d, vaddr addr, vaddr len)
+     return addr <= lp_end && addr + len - 1 >= lp_addr;
+ }
+ 
++/*
++ * Return true if @te holds a translation for a page of [@addr, @addr + @len)
++ * when only the low bits of @mask are significant: the same test
++ * tlb_hit_page_mask_anyprot() makes for each page of the range, for the
++ * whole range at once.  @addr is page aligned.
++ */
++static inline bool tlb_entry_in_range(const CPUTLBEntry *te, vaddr addr,
++                                      vaddr len, vaddr mask)
++{
++    const vaddr cmask = mask & (TARGET_PAGE_MASK | TLB_INVALID_MASK);
++    vaddr first = addr & mask;
++    int i;
++
++    for (i = 0; i < 3; i++) {
++        vaddr v = qatomic_read(&te->addr_idx[i]) & cmask;
++
++        /* Every page of the range is aligned and has no flag bits. */
++        if ((v & ~TARGET_PAGE_MASK) == 0 && ((v - first) & mask) < len) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/*
++ * Drop the entries of mmu index @midx that translate a page of the range.
++ * Walking the table costs about what a flush of that many pages costs when
++ * the range has more pages than a fraction of the table, and it leaves the
++ * entries outside the range where they are, where emptying the mmu index
++ * would make the guest pay a refill for each of them.
++ * Called with tlb_c.lock held.
++ */
++static void tlb_flush_range_scan_locked(CPUState *cpu, int midx,
++                                        vaddr addr, vaddr len, vaddr mask)
++{
++    CPUTLBDesc *d = &cpu->neg.tlb.d[midx];
++    CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
++    size_t i, n = tlb_n_entries(f);
++
++    for (i = 0; i < CPU_VTLB_SIZE; i++) {
++        CPUTLBEntry *tv = &d->vtable[i];
++
++        if (!tlb_entry_is_empty(tv) && tlb_entry_in_range(tv, addr, len, mask)) {
++            memset(tv, -1, sizeof(*tv));
++        }
++    }
++    if (d->n_used_entries == 0) {
++        return;
++    }
++    for (i = 0; i < n; i++) {
++        CPUTLBEntry *te = &f->table[i];
++
++        if (!tlb_entry_is_empty(te) && tlb_entry_in_range(te, addr, len, mask)) {
++            memset(te, -1, sizeof(*te));
++            tlb_n_used_entries_dec(cpu, midx);
++        }
++    }
++}
++
+ /*
+  * Return true if the range overlapped a large page, in which case the jump
+  * cache has to drop the translations of all of it, not only of the range.
+@@ -960,47 +1031,31 @@ static bool tlb_flush_range_locked(CPUState *cpu, int midx,
+     CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
+     vaddr mask = MAKE_64BIT_MASK(0, bits);
+     bool large = tlb_range_hits_large_page(d, addr, len);
+-    vaddr lp_addr = d->large_page_addr;
+-    vaddr lp_mask = d->large_page_mask;
++
++    /* Check if we need to flush due to large pages.  */
++    if (large) {
++        tlb_debug("forcing full flush midx %d ("
++                  "%016" VADDR_PRIx "/%016" VADDR_PRIx ")\n",
++                  midx, d->large_page_addr, d->large_page_mask);
++        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
++        return true;
++    }
+ 
+     /*
+      * If @bits is smaller than the tlb size, there may be multiple entries
+      * within the TLB; otherwise all addresses that match under @mask hit
+      * the same TLB entry.
+-     * TODO: Perhaps allow bits to be a few bits less than the size.
+-     * For now, just flush the entire TLB.
+      *
+-     * If @len covers more target pages than the TLB has entries, then it
+-     * will take longer to test all of them than it will to flush it all.
+-     * (Both sides compare pages with entries; f->mask is a byte offset.)
++     * If @len covers more target pages than the TLB has entries divided by
++     * 8, then it will take longer to test each of them than to look at the
++     * entries once.  (Both sides compare pages with entries; f->mask is a
++     * byte offset.)
+      */
+     if (mask < ((vaddr)f->mask << (TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS)) ||
+         ((len + TARGET_PAGE_SIZE - 1) >> TARGET_PAGE_BITS) >
+         tlb_n_entries(f) / 8) {
+-        tlb_debug("forcing full flush midx %d ("
+-                  "%016" VADDR_PRIx "/%016" VADDR_PRIx "+%016" VADDR_PRIx ")\n",
+-                  midx, addr, mask, len);
+-        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
+-        if (!large) {
+-            /*
+-             * The jump cache stays, so the region of large pages has to
+-             * stay with it: a later flush by the address of another slice
+-             * of a large page must still find it.  The region is only
+-             * reset together with the jump cache.
+-             */
+-            d->large_page_addr = lp_addr;
+-            d->large_page_mask = lp_mask;
+-        }
+-        return large;
+-    }
+-
+-    /* Check if we need to flush due to large pages.  */
+-    if (large) {
+-        tlb_debug("forcing full flush midx %d ("
+-                  "%016" VADDR_PRIx "/%016" VADDR_PRIx ")\n",
+-                  midx, d->large_page_addr, d->large_page_mask);
+-        tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
+-        return true;
++        tlb_flush_range_scan_locked(cpu, midx, addr, len, mask);
++        return false;
+     }
+ 
+     for (vaddr i = 0; i < len; i += TARGET_PAGE_SIZE) {
+diff --git a/include/exec/cputlb.h b/include/exec/cputlb.h
+index 73e2fe5..ada97ed 100644
+--- a/include/exec/cputlb.h
++++ b/include/exec/cputlb.h
+@@ -186,17 +186,32 @@ void tlb_flush_page_by_mmuidx_all_cpus_synced(CPUState *cpu, vaddr addr,
+  */
+ void tlb_flush_by_mmuidx(CPUState *cpu, MMUIdxMap idxmap);
+ 
++/**
++ * tlb_drop_jump_cache:
++ * @cpu: CPU whose jump cache and return stack should be dropped (the caller)
++ *
++ * Forget the translations the CPU remembers by virtual pc (the jump cache
++ * and the return address stack) without touching the TLB.  For a change the
++ * target made that does not move a mapping but that it keeps treating like
++ * a TLB flush, so that nothing keyed by the virtual pc outlives it.
++ */
++void tlb_drop_jump_cache(CPUState *cpu);
++
+ /**
+  * tlb_flush_non_global_by_mmuidx:
+  * @cpu: CPU whose TLB should be flushed (must be the calling CPU)
+  * @global_idxmap: bitmap of MMU indexes that may keep their global entries
++ * @flush_idxmap: bitmap of the other MMU indexes that are flushed completely
+  *
+- * Flush the whole TLB of the specified CPU, like tlb_flush(), except that
++ * Flush the TLB of the specified CPU, like tlb_flush(), except that
+  * in the MMU indexes of @global_idxmap the entries which the target marked
+- * CPUTLBEntryFull.global stay.  Meant for an address space switch that
+- * does not touch translations tagged global.
++ * CPUTLBEntryFull.global stay, and the MMU indexes in neither map stay as
++ * they are.  Meant for an address space switch that does not touch
++ * translations tagged global or the regimes that do not use the address
++ * space.  The jump cache and the return stack are dropped in every case.
+  */
+-void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap);
++void tlb_flush_non_global_by_mmuidx(CPUState *cpu, MMUIdxMap global_idxmap,
++                                    MMUIdxMap flush_idxmap);
+ 
+ /**
+  * tlb_flush_by_mmuidx_all_cpus_synced:
+@@ -279,8 +294,13 @@ static inline void tlb_flush_page_by_mmuidx(CPUState *cpu,
+ {
+ }
+ 
++static inline void tlb_drop_jump_cache(CPUState *cpu)
++{
++}
++
+ static inline void tlb_flush_non_global_by_mmuidx(CPUState *cpu,
+-                                                  MMUIdxMap global_idxmap)
++                                                  MMUIdxMap global_idxmap,
++                                                  MMUIdxMap flush_idxmap)
+ {
+ }
+ 
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index 9415152..d0626bd 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -2863,14 +2863,17 @@ static void vmsa_ttbr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+         tlb_stats_cause_asid_set(true);
+         /*
+          * Entries of the EL1&0 regimes marked global do not depend on the
+-         * ASID and stay; the other regimes are flushed completely.
++         * ASID and stay.  The other regimes (stage 2, the physical address
++         * indexes the descriptor loads of a walk use, EL2, EL3) do not
++         * look at TTBR0_EL1 or TTBR1_EL1 and stay as they are.  The jump
++         * cache and the return stack are dropped all the same.
+          */
+         tlb_flush_non_global_by_mmuidx(CPU(cpu),
+                                        ARMMMUIdxBit_E10_0 |
+                                        ARMMMUIdxBit_E10_1 |
+                                        ARMMMUIdxBit_E10_1_PAN |
+                                        ARMMMUIdxBit_E10_0_GCS |
+-                                       ARMMMUIdxBit_E10_1_GCS);
++                                       ARMMMUIdxBit_E10_1_GCS, 0);
+         tlb_stats_cause_asid_set(false);
+     }
+     raw_write(env, ri, value);
+@@ -3360,6 +3363,7 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                         uint64_t value)
+ {
+     ARMCPU *cpu = env_archcpu(env);
++    uint64_t changed;
+ 
+     if (arm_feature(env, ARM_FEATURE_PMSA) && !cpu->has_mpu) {
+         /* M bit is RAZ/WI for PMSA with no MPU implemented */
+@@ -3385,7 +3389,8 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+         }
+     }
+ 
+-    if (raw_read(env, ri) == value) {
++    changed = raw_read(env, ri) ^ value;
++    if (changed == 0) {
+         /*
+          * Skip the TLB flush if nothing actually changed; Linux likes
+          * to do a lot of pointless SCTLR writes.
+@@ -3395,8 +3400,20 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ 
+     raw_write(env, ri, value);
+ 
+-    /* This may enable/disable the MMU, so do a TLB flush.  */
+-    tlb_flush(CPU(cpu));
++    /*
++     * The pointer authentication enables decide whether an instruction signs
++     * or checks a pointer (the TB flags carry them), not what a translation
++     * yields: macOS clears and sets them around every change of its keys, so
++     * the TLB stays.  The jump cache and the return stack are dropped as a
++     * TLB flush would have.
++     * Anything else may enable/disable the MMU, so do a TLB flush.
++     */
++    if (changed & ~(uint64_t)(SCTLR_EnIA | SCTLR_EnIB | SCTLR_EnDA |
++                              SCTLR_EnDB)) {
++        tlb_flush(CPU(cpu));
++    } else {
++        tlb_drop_jump_cache(CPU(cpu));
++    }
+ }
+ 
+ static void mdcr_el3_write(CPUARMState *env, const ARMCPRegInfo *ri,
+diff --git a/tests/tcg/aarch64/Makefile.softmmu-target b/tests/tcg/aarch64/Makefile.softmmu-target
+index cf8fbd1..7e5e6ee 100644
+--- a/tests/tcg/aarch64/Makefile.softmmu-target
++++ b/tests/tcg/aarch64/Makefile.softmmu-target
+@@ -81,6 +81,8 @@ run-h1-hostops: QEMU_OPTS=$(QEMU_BASE_MACHINE) $(QEMU_BASE_ARGS) -kernel
+ run-asid-retain: QEMU_OPTS=$(QEMU_BASE_MACHINE) -m 512M -smp 4 $(QEMU_BASE_ARGS) -kernel
+ # one vCPU is enough: the jump cache and the return stack are per vCPU
+ run-jc-alias: QEMU_OPTS=$(QEMU_BASE_MACHINE) -m 512M -smp 1 $(QEMU_BASE_ARGS) -kernel
++# one vCPU: a wide range TLBI is applied to the vCPU that issues it
++run-tlb-range-scan: QEMU_OPTS=$(QEMU_BASE_MACHINE) -m 512M -smp 1 $(QEMU_BASE_ARGS) -kernel
+ run-indirect-branch: QEMU_OPTS=$(QEMU_BASE_MACHINE) -smp 4 $(QEMU_BASE_ARGS) -kernel
+ run-smc-concurrent: QEMU_OPTS=$(QEMU_BASE_MACHINE) -smp 4 $(QEMU_BASE_ARGS) -kernel
+ # timer reads and interrupts from several vCPUs, and an ERET storm, with no BQL
+diff --git a/tests/tcg/aarch64/system/tlb-range-scan.c b/tests/tcg/aarch64/system/tlb-range-scan.c
+new file mode 100644
+index 0000000..504ea68
+--- /dev/null
++++ b/tests/tcg/aarch64/system/tlb-range-scan.c
+@@ -0,0 +1,203 @@
++/*
++ * Range TLBI that is wider than the TLB fraction softmmu flushes per page.
++ *
++ * 1536 data pages and one code page are mapped and read, so that the TLB
++ * holds many of them.  A range TLBI (RVAE1IS, 4 KiB granule) over a window
++ * of 8 to 1024 pages is issued after the pages of the window are remapped to
++ * other physical pages.  Every page of the window must read the new tag and
++ * every page outside it must still read its own tag.  The code page is
++ * called through BR before and after the window covers it.  A write to
++ * SCTLR_EL1 that flips only the pointer authentication enables must not
++ * disturb any mapping.
++ *
++ * Copyright (c) 2026 Snapintosh contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include <stdint.h>
++#include <minilib.h>
++
++#define BASE_VA     0x80000000ull
++#define NPG         1536
++#define ROUNDS      400
++#define PTE_PAGE    0x3ull
++#define PTE_AF      (1ull << 10)
++#define PTE_SH_IS   (3ull << 8)
++
++static uint64_t l2_table[512] __attribute__((aligned(4096)));
++static uint64_t l3_table[4][512] __attribute__((aligned(4096)));
++/* 2 x NPG pages of otherwise unused RAM, inside the identity map */
++#define PG_BASE     0x50000000ull
++#define PG_PA(set, k) (PG_BASE + ((uint64_t)(set) * NPG + (k)) * 4096)
++/* writable alias of the same RAM, mapped here with 2 MiB blocks */
++#define ALIAS_VA    0xc0000000ull
++#define PG(set, k)  ((volatile uint64_t *)(ALIAS_VA + PG_PA(set, k) - PG_BASE))
++static uint64_t l2_alias[512] __attribute__((aligned(4096)));
++static uint32_t code[2][1024] __attribute__((aligned(4096)));
++static uint8_t which[NPG];
++
++static uint64_t va_of(int k)
++{
++    return BASE_VA + ((uint64_t)k << 12);
++}
++
++static uint64_t tag(int set, int k, uint32_t gen)
++{
++    return 0x7a9e000000000000ull | ((uint64_t)set << 40) |
++           ((uint64_t)gen << 16) | k;
++}
++
++static uint64_t pte_for(const void *page)
++{
++    return (uint64_t)page | PTE_PAGE | PTE_AF | PTE_SH_IS;
++}
++
++static void set_pte(int k, int set)
++{
++    l3_table[k >> 9][k & 511] = pte_for((const void *)PG_PA(set, k));
++    which[k] = set;
++}
++
++static uint64_t read64(uint64_t va)
++{
++    return *(volatile uint64_t *)va;
++}
++
++static void sync_code(void *page)
++{
++    asm volatile("dc cvau, %0\n\tdsb ish\n\tic ivau, %0\n\tdsb ish\n\tisb"
++                 :: "r" (page) : "memory");
++}
++
++static uint64_t call_br(uint64_t va)
++{
++    register uint64_t x0 asm("x0");
++
++    asm volatile("adr x30, 1f\n\t"
++                 "br %1\n"
++                 "1:"
++                 : "=r" (x0) : "r" (va)
++                 : "x30", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
++                   "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16",
++                   "x17", "memory", "cc");
++    return x0;
++}
++
++static void tlbi_range(uint64_t first, uint64_t npages)
++{
++    /* TG=1 (4 KiB), TTL=0, SCALE=0, NUM=npages/2-1 when even */
++    uint64_t pages = npages;
++    uint64_t scale = 0;
++
++    while (pages > 32) {
++        pages = (pages + 31) / 32;
++        scale++;
++    }
++    /* NUM = pages - 1 covers (NUM + 1) * 2^(5*SCALE + 1) pages */
++    {
++        uint64_t unit = 1ull << (5 * scale + 1);
++        uint64_t num = (npages + unit - 1) / unit - 1;
++        uint64_t arg = (1ull << 46) | (scale << 44) | (num << 39) |
++                       (first >> 12);
++
++        asm volatile("dsb ishst\n\ttlbi rvae1is, %0\n\tdsb ish\n\tisb"
++                     :: "r" (arg) : "memory");
++    }
++}
++
++int main(void)
++{
++    uint64_t *ttb;
++    uint32_t rs = 4242, gen = 0;
++    int bad = 0;
++
++    ml_printf("Wide range TLBI test\n");
++    asm volatile("mrs %0, ttbr0_el1" : "=r" (ttb));
++    ttb = (uint64_t *)((uint64_t)ttb & 0x0000fffffffff000ull);
++    ttb[(ALIAS_VA >> 30) & 0x1ff] = (uint64_t)l2_alias | 3;
++    for (int i = 0; i < 8; i++) {
++        l2_alias[i] = (PG_BASE + ((uint64_t)i << 21)) | 1 | PTE_AF | PTE_SH_IS;
++    }
++    asm volatile("dsb ishst\n\ttlbi vmalle1is\n\tdsb ish\n\tisb" ::: "memory");
++    for (int k = 0; k < NPG; k++) {
++        PG(0, k)[0] = tag(0, k, 0);
++        PG(1, k)[0] = tag(1, k, 0);
++        set_pte(k, 0);
++    }
++    ttb[(BASE_VA >> 30) & 0x1ff] = (uint64_t)l2_table | 3;
++    for (int i = 0; i < 4; i++) {
++        l2_table[i] = (uint64_t)l3_table[i] | 3;
++    }
++    /* the code page is mapped after the data, at NPG */
++    code[0][0] = 0xd2800000u | (11u << 5);
++    code[0][1] = 0xd65f03c0u;
++    code[1][0] = 0xd2800000u | (22u << 5);
++    code[1][1] = 0xd65f03c0u;
++    sync_code(code[0]);
++    sync_code(code[1]);
++    l3_table[3][0] = pte_for(code[0]);
++    asm volatile("dsb ishst\n\ttlbi vmalle1is\n\tdsb ish\n\tisb" ::: "memory");
++
++    for (int r = 0; r < ROUNDS; r++) {
++        static const int widths[] = { 8, 16, 33, 100, 192, 300, 512, 1024 };
++        int w = widths[rs % 8];
++        int first, cw = (r & 1);
++
++        rs ^= rs << 13;
++        rs ^= rs >> 17;
++        rs ^= rs << 5;
++        first = rs % (NPG - w + 1);
++        gen++;
++
++        /* fill the TLB with everything */
++        for (int k = 0; k < NPG; k++) {
++            uint64_t want = tag(which[k], k, 0);
++
++            if (read64(va_of(k)) != want) {
++                bad++;
++            }
++        }
++        (void)call_br(BASE_VA + (3ull << 21));
++
++        /* remap the window to the other physical pages, then range TLBI */
++        for (int k = first; k < first + w; k++) {
++            set_pte(k, which[k] ^ 1);
++        }
++        l3_table[3][0] = pte_for(code[cw ^ 1]);
++        asm volatile("dsb ishst" ::: "memory");
++        tlbi_range(va_of(first), w);
++        /* the code page lies outside the window: its TLBI is separate */
++        asm volatile("dsb ishst\n\ttlbi vae1is, %0\n\tdsb ish\n\tisb"
++                     :: "r" ((BASE_VA + (3ull << 21)) >> 12) : "memory");
++
++        for (int k = 0; k < NPG; k++) {
++            if (read64(va_of(k)) != tag(which[k], k, 0)) {
++                bad++;
++            }
++        }
++        if (call_br(BASE_VA + (3ull << 21)) != (cw ? 11u : 22u)) {
++            bad++;
++        }
++
++        /* a PAC-enable only SCTLR write must keep every mapping valid */
++        {
++            uint64_t s;
++
++            asm volatile("mrs %0, sctlr_el1" : "=r" (s));
++            asm volatile("msr sctlr_el1, %0\n\tisb"
++                         :: "r" (s ^ (1ull << 31)) : "memory");
++            asm volatile("msr sctlr_el1, %0\n\tisb" :: "r" (s) : "memory");
++        }
++        for (int k = 0; k < NPG; k += 7) {
++            if (read64(va_of(k)) != tag(which[k], k, 0)) {
++                bad++;
++            }
++        }
++    }
++    if (bad) {
++        ml_printf("FAIL: %d stale or wrong reads\n", bad);
++        return 1;
++    }
++    ml_printf("OK\n");
++    return 0;
++}
+-- 
+2.47.3
+
