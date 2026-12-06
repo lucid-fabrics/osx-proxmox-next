@@ -18,8 +18,16 @@ def good(**kw) -> Arm64Config:
 def test_the_defaults_are_valid_and_sized_for_the_beta():
     cfg = good()
     assert validate_arm64_config(cfg) == []
-    assert (cfg.cores, cfg.memory_mb, cfg.disk_gb, cfg.vlan, cfg.cpu_units) == (10, 12288, 120, 0, 0)
+    assert (cfg.cores, cfg.memory_mb, cfg.disk_gb, cfg.vlan, cfg.cpu_units) == (10, 12288, 200, 0, 0)
     assert cfg.gpu_pci == "" and cfg.ssh_public_key == ""
+
+
+def test_the_default_runner_disk_is_200_gb():
+    from osx_proxmox_next.arm64 import DEFAULT_DISK_GB, MIN_DISK_GB
+
+    assert DEFAULT_DISK_GB == 200
+    assert DEFAULT_DISK_GB >= MIN_DISK_GB
+    assert good().disk_gb == 200
 
 
 def test_the_archive_url_names_the_ref():

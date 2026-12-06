@@ -12,6 +12,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Button, Input, Static
 
+from .. import arm64
 from ..defaults import DEFAULT_STORAGE, detect_cpu_cores, detect_memory_mb
 from ..domain import SUPPORTED_MACOS
 from ..models.wizard_state import NewMacState, effective_size, validate_arm64_new_mac, validate_new_mac
@@ -140,8 +141,12 @@ class NewMacScreen(OsxScreen):
     def _presets(self):
         facts = self.facts
         macos = "tahoe" if self.state.is_arm64 else self.state.macos   # the arm64 runner is sized like the newest Mac
-        return build_presets(macos, self.base_cores, self.base_memory_mb,
-                             facts.host_cores, facts.host_memory_mb)
+        presets = build_presets(macos, self.base_cores, self.base_memory_mb,
+                                facts.host_cores, facts.host_memory_mb)
+        if self.state.is_arm64:   # every runner size gets at least the runner's own disk default, not the Mac's
+            presets = {key: dataclasses.replace(p, disk_gb=max(p.disk_gb, arm64.DEFAULT_DISK_GB))
+                       for key, p in presets.items()}
+        return presets
 
     def _free_disk(self) -> int | None:
         return self.facts.storage_free_gb.get(self.state.storage)
