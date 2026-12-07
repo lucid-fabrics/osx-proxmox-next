@@ -1,0 +1,129 @@
+From 1fad8ee7d5767f4e643a47e49d06258f7d389ad4 Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimmehanna@gmail.com>
+Date: Mon, 7 Dec 2026 09:30:00 +0000
+Subject: [PATCH] fix(linux-user): build qemu-aarch64 with the series
+
+The series is system-mode only: accel/tcg/cputlb.c, accel/tcg/p80.c and
+target/arm/helper.c are not built for CONFIG_USER_ONLY, but code that
+linux-user compiles references six symbols they define. The link of
+qemu-aarch64 fails on:
+
+- tlb_fill_code (accel/tcg/cpu-exec.c, helper_ibc_miss): the indirect
+  branch cache is off in user mode, so the helper never runs
+- p80_bc_quiet (include/qemu/p80.h, p80_quiet_enter): user mode has no
+  DSB or TLBI broadcast, so there is no quiet region to enter
+- p85_ctx_fn, p85_asid_fn (target/arm/cpu.c, the constructor that
+  registers the ASID hooks)
+- arm_call_pre_el_change_hook, arm_call_el_change_hook
+  (target/arm/tcg/op_helper.c, cpsr_write_eret): no hook is registered
+  in user mode
+
+Guard each with CONFIG_USER_ONLY. Nothing changes for the system build.
+
+The linux-user build has no use for arm_p85_ctx and arm_p85_asid once the
+constructor that registers them is guarded out, so a -Werror user build
+failed on -Wunused-function. Guard the two functions together with the
+constructor.
+
+The branch cache miss helper has no code TLB to fill in user mode, where
+the indirect branch cache is never built: arm sets CF_PCREL in a system
+build only, and the translator refuses to probe the jump cache in user
+mode. Say so in the helper, so that a future change which makes the cache
+reachable from user mode stops here instead of missing forever.
+---
+ accel/tcg/cpu-exec.c       | 6 ++++++
+ include/qemu/p80.h         | 2 ++
+ target/arm/cpu.c           | 2 ++
+ target/arm/tcg/op_helper.c | 4 ++++
+ 4 files changed, 14 insertions(+)
+
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+index bc46830..811700b 100644
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -473,6 +473,10 @@ const void *HELPER(ras_fill)(CPUArchState *env, void *call)
+  */
+ const void *HELPER(ibc_miss)(CPUArchState *env, void *slot)
+ {
++#ifdef CONFIG_USER_ONLY
++    /* No indirect branch cache is built in user mode: arm sets CF_PCREL in a system build only. */
++    g_assert_not_reached();
++#endif
+     CPUState *cpu = env_cpu(env);
+     TranslationBlock *tb;
+ 
+@@ -490,7 +494,9 @@ const void *HELPER(ibc_miss)(CPUArchState *env, void *slot)
+         return tcg_code_gen_epilogue;
+     }
+     if (tb->host && !(tb_cflags(tb) & CF_INVALID)) {
++#ifndef CONFIG_USER_ONLY
+         tlb_fill_code(cpu, s.pc);
++#endif
+         qatomic_store_release((TranslationBlock **)slot, tb);
+     }
+ 
+diff --git a/include/qemu/p80.h b/include/qemu/p80.h
+index 4911793..08bc809 100644
+--- a/include/qemu/p80.h
++++ b/include/qemu/p80.h
+@@ -27,10 +27,12 @@ extern bool p80_bc_nowait;
+ /* Enter and leave a quiet region (see CPUState.tlb_bc_quiet). */
+ static inline bool p80_quiet_enter(uint32_t *q)
+ {
++#ifndef CONFIG_USER_ONLY
+     if (p80_bc_quiet) {
+         qatomic_set(q, 1);
+         return true;
+     }
++#endif
+     return false;
+ }
+ static inline void p80_quiet_leave(uint32_t *q)
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+index 6b6c2cc..8d1f7ff 100644
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -2837,6 +2837,7 @@ static void arm_cpu_register_types(void)
+ type_init(arm_cpu_register_types)
+ 
+ /* P85 (lab only): process (TTBR0_EL1) and thread (TPIDR_EL1) of a vCPU for the P80 sampler. */
++#ifndef CONFIG_USER_ONLY
+ static void arm_p85_ctx(CPUState *cs, uint64_t *ttbr0, uint64_t *tpidr)
+ {
+     CPUARMState *env = cpu_env(cs);
+@@ -2871,3 +2872,4 @@ static void __attribute__((constructor)) arm_p85_register(void)
+     p85_ctx_fn = arm_p85_ctx;
+     p85_asid_fn = arm_p85_asid;
+ }
++#endif
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index e64b495..48326c2 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -813,9 +813,11 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+ {
+     uint32_t mask;
+ 
++#ifndef CONFIG_USER_ONLY
+     bql_lock();
+     arm_call_pre_el_change_hook(env_archcpu(env));
+     bql_unlock();
++#endif
+ 
+     mask = aarch32_cpsr_valid_mask(env->features, &env_archcpu(env)->isar);
+     cpsr_write(env, val, mask, CPSRWriteExceptionReturn);
+@@ -832,9 +834,11 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+     env->regs[15] &= (env->thumb ? ~1 : ~3);
+     arm_rebuild_hflags(env);
+ 
++#ifndef CONFIG_USER_ONLY
+     bql_lock();
+     arm_call_el_change_hook(env_archcpu(env));
+     bql_unlock();
++#endif
+ }
+ 
+ /* Access to user mode registers from privileged modes.  */
+-- 
+2.47.3
+
