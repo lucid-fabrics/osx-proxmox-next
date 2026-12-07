@@ -1,0 +1,419 @@
+From 335a50d18ef43f48f3a47f9fa6b3aac8dba7f941 Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimmehanna@gmail.com>
+Date: Mon, 7 Dec 2026 17:30:00 +0000
+Subject: [PATCH] fix(tcg): flush every entry of a range TLBI
+
+Patch 0026 (A2) made a range TLBI walk the softmmu TLB and drop only the
+entries of the range. Two defects made it drop nothing at all.
+
+The scan returned early when the used-entry count of the fast table read
+zero, and that count drifted to zero while the table still held
+translations: an entry that moves from the victim table into an empty
+slot was not counted, dropping a victim entry took one off although the
+count never held it, and a refill of a page already in the slot added
+one for an entry that was already counted. The count now follows the
+fast table exactly and the scan no longer looks at it.
+
+tlbi_aa64_get_range() computed the length of the range in 32 bits. A
+range of 4 GiB or more (SCALE=3, NUM=15 with the 4 KiB granule, from
+NUM=3 on with the 16 KiB granule) has a length of 2^32 bytes, which is
+zero after the truncation, so the TLBI dropped nothing. The same code is
+in upstream v11.1.4. The computation is 64-bit now.
+
+Either way stale translations survived: a parallel compile inside an
+arm64 Linux guest at -smp 4 segfaulted in 13 of 20 runs, 0 of 20 on
+upstream v11.1.4 and 0 of 50 rounds with the fix.
+
+tests/tcg/aarch64/system/tlb-range-scan.c gains a count phase and a wide
+phase; both fail on the series up to patch 0028.
+---
+ accel/tcg/cputlb.c                        |  28 ++-
+ target/arm/tcg/tlb-insns.c                |   2 +-
+ tests/tcg/aarch64/system/tlb-range-scan.c | 223 +++++++++++++++++++++-
+ 3 files changed, 235 insertions(+), 18 deletions(-)
+
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index 02c58c8..8157065 100644
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -745,9 +745,7 @@ static void tlb_flush_vtlb_page_mask_locked(CPUState *cpu, int mmu_idx,
+ 
+     assert_cpu_is_self(cpu);
+     for (k = 0; k < CPU_VTLB_SIZE; k++) {
+-        if (tlb_flush_entry_mask_locked(&d->vtable[k], page, mask)) {
+-            tlb_n_used_entries_dec(cpu, mmu_idx);
+-        }
++        tlb_flush_entry_mask_locked(&d->vtable[k], page, mask);
+     }
+ }
+ 
+@@ -1005,9 +1003,6 @@ static void tlb_flush_range_scan_locked(CPUState *cpu, int midx,
+             memset(tv, -1, sizeof(*tv));
+         }
+     }
+-    if (d->n_used_entries == 0) {
+-        return;
+-    }
+     for (i = 0; i < n; i++) {
+         CPUTLBEntry *te = &f->table[i];
+ 
+@@ -1806,14 +1801,14 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+      * Only evict the old entry to the victim tlb if it's for a
+      * different page; otherwise just overwrite the stale data.
+      */
+-    if (!tlb_hit_page_anyprot(te, addr_page) && !tlb_entry_is_empty(te)) {
++    bool slot_used = !tlb_entry_is_empty(te);
++    if (!tlb_hit_page_anyprot(te, addr_page) && slot_used) {
+         unsigned vidx = desc->vindex++ % CPU_VTLB_SIZE;
+         CPUTLBEntry *tv = &desc->vtable[vidx];
+ 
+         /* Evict the old entry into the victim tlb.  */
+         copy_tlb_helper_locked(tv, te);
+         desc->vfulltlb[vidx] = desc->fulltlb[index];
+-        tlb_n_used_entries_dec(cpu, mmu_idx);
+     }
+ 
+     /* refill the tlb */
+@@ -1863,6 +1858,14 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+                     MMU_DATA_STORE, prot & PAGE_WRITE);
+ 
+     copy_tlb_helper_locked(te, &tn);
++    /*
++     * n_used_entries is the number of entries of the fast table: the entry
++     * that was in the slot leaves it (to the victim table or overwritten in
++     * place), the new one takes its place.
++     */
++    if (slot_used) {
++        tlb_n_used_entries_dec(cpu, mmu_idx);
++    }
+     tlb_n_used_entries_inc(cpu, mmu_idx);
+     qemu_spin_unlock(&tlb->c.lock);
+ }
+@@ -2041,6 +2044,15 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
+             copy_tlb_helper_locked(&tmptlb, tlb);
+             copy_tlb_helper_locked(tlb, vtlb);
+             copy_tlb_helper_locked(vtlb, &tmptlb);
++            /*
++             * n_used_entries is the number of entries of the fast table: the
++             * entry of the slot leaves it for the victim table, the entry of
++             * the victim table takes its place.
++             */
++            if (!tlb_entry_is_empty(&tmptlb)) {
++                tlb_n_used_entries_dec(cpu, mmu_idx);
++            }
++            tlb_n_used_entries_inc(cpu, mmu_idx);
+             qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+ 
+             CPUTLBEntryFull *f1 = &cpu->neg.tlb.d[mmu_idx].fulltlb[index];
+diff --git a/target/arm/tcg/tlb-insns.c b/target/arm/tcg/tlb-insns.c
+index de86e86..20397f3 100644
+--- a/target/arm/tcg/tlb-insns.c
++++ b/target/arm/tcg/tlb-insns.c
+@@ -889,7 +889,7 @@ static TLBIRange tlbi_aa64_get_range(CPUARMState *env, ARMMMUIdx mmuidx,
+     scale = extract64(value, 44, 2);
+     exponent = (5 * scale) + 1;
+ 
+-    ret.length = (num + 1) << (exponent + page_shift);
++    ret.length = (uint64_t)(num + 1) << (exponent + page_shift);
+ 
+     if (param.select) {
+         ret.base = sextract64(value, 0, 37);
+diff --git a/tests/tcg/aarch64/system/tlb-range-scan.c b/tests/tcg/aarch64/system/tlb-range-scan.c
+index 504ea68..c635f5a 100644
+--- a/tests/tcg/aarch64/system/tlb-range-scan.c
++++ b/tests/tcg/aarch64/system/tlb-range-scan.c
+@@ -10,6 +10,17 @@
+  * SCTLR_EL1 that flips only the pointer authentication enables must not
+  * disturb any mapping.
+  *
++ * The window is read first, from its last page down, and every other round it
++ * ends at the last mapped page: an entry of the window that outlived the range
++ * TLBI has to be met before the page that shares its TLB slot replaces it.
++ * Every other round the TLB is filled by writing, so the entries hold a write
++ * slot only, and a new tag is written through the window after the TLBI.
++ *
++ * A second phase makes the count of the entries of the fast table reach zero
++ * while the table holds a translation of the page a range TLBI names: an
++ * entry that moves from the victim table into an empty slot is not counted.
++ * The range TLBI has to drop that entry all the same.
++ *
+  * Copyright (c) 2026 Snapintosh contributors
+  *
+  * SPDX-License-Identifier: GPL-2.0-or-later
+@@ -20,6 +31,17 @@
+ #define BASE_VA     0x80000000ull
+ #define NPG         1536
+ #define ROUNDS      400
++/* the entry count phase: 8192 pages, X at 0..4095, Y at 4096..8191 */
++#define CYC_VA      0x90000000ull
++#define CYC_NPG     8192
++#define CYC_PA_BASE 0x52000000ull
++#define CYC_PG(k)   ((volatile uint64_t *)(CYC_VA + ((uint64_t)(k) << 12)))
++#define CYC_ALIAS(pa) ((volatile uint64_t *)(ALIAS_VA + (pa) - PG_BASE))
++#define CYC_XPA(k)  (CYC_PA_BASE + ((uint64_t)(k) << 12))
++#define CYC_YPA(k)  (CYC_PA_BASE + ((uint64_t)(CYC_NPG / 2 + (k)) << 12))
++#define CYC_XPA2(k) (CYC_PA_BASE + ((uint64_t)(CYC_NPG + (k)) << 12))
++#define CYC_ZPA(k)  (CYC_PA_BASE + ((uint64_t)(2 * CYC_NPG + (k)) << 12))
++#define CYC_ROUNDS  8
+ #define PTE_PAGE    0x3ull
+ #define PTE_AF      (1ull << 10)
+ #define PTE_SH_IS   (3ull << 8)
+@@ -35,6 +57,7 @@ static uint64_t l3_table[4][512] __attribute__((aligned(4096)));
+ static uint64_t l2_alias[512] __attribute__((aligned(4096)));
+ static uint32_t code[2][1024] __attribute__((aligned(4096)));
+ static uint8_t which[NPG];
++static uint64_t cyc_l3[16][512] __attribute__((aligned(4096)));
+ 
+ static uint64_t va_of(int k)
+ {
+@@ -83,7 +106,7 @@ static uint64_t call_br(uint64_t va)
+     return x0;
+ }
+ 
+-static void tlbi_range(uint64_t first, uint64_t npages)
++static uint64_t range_arg(uint64_t first, uint64_t npages)
+ {
+     /* TG=1 (4 KiB), TTL=0, SCALE=0, NUM=npages/2-1 when even */
+     uint64_t pages = npages;
+@@ -97,14 +120,164 @@ static void tlbi_range(uint64_t first, uint64_t npages)
+     {
+         uint64_t unit = 1ull << (5 * scale + 1);
+         uint64_t num = (npages + unit - 1) / unit - 1;
+-        uint64_t arg = (1ull << 46) | (scale << 44) | (num << 39) |
+-                       (first >> 12);
+ 
+-        asm volatile("dsb ishst\n\ttlbi rvae1is, %0\n\tdsb ish\n\tisb"
+-                     :: "r" (arg) : "memory");
++        return (1ull << 46) | (scale << 44) | (num << 39) | (first >> 12);
+     }
+ }
+ 
++static void tlbi_range(uint64_t first, uint64_t npages)
++{
++    uint64_t arg = range_arg(first, npages);
++
++    asm volatile("dsb ishst\n\ttlbi rvae1is, %0\n\tdsb ish\n\tisb"
++                 :: "r" (arg) : "memory");
++}
++
++/*
++ * Leave the count of the entries of the fast table at zero while the table
++ * holds the entry of the page at x0, then invalidate a range that covers it.
++ * One page of code, no stack: the only entries of the table at the end are
++ * the page at x0, the page table page at x4 and the page of this code, none
++ * of them counted.
++ *
++ * x0  the page of the range
++ * x1  a page of the same TLB slot as x0
++ * x2  a page of the same TLB slot as the page table page at x4
++ * x3  a page of the same TLB slot as the page of this code
++ * x4  the PTE of the page at x0
++ * x5  the new PTE
++ * x6  the TLBI RVAE1IS argument of a range of 4096 pages that starts at x0:
++ *     long enough to take the scan path in every size of the table
++ */
++void cyc_drive_down(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
++                    uint64_t, uint64_t);
++__asm__(
++    ".text\n"
++    ".balign 4096\n"
++    ".global cyc_drive_down\n"
++    "cyc_drive_down:\n"
++    "dsb ishst\n"
++    "tlbi vmalle1is\n"
++    "dsb ish\n"
++    "isb\n"
++    "ldr x9, [x0]\n"
++    "str x5, [x4]\n"
++    "dsb ishst\n"
++    "ldr x9, [x1]\n"
++    "lsr x10, x1, #12\n"
++    "dsb ishst\n"
++    "tlbi vae1is, x10\n"
++    "dsb ish\n"
++    "isb\n"
++    "ldr x9, [x0]\n"
++    "ldr x9, [x2]\n"
++    "lsr x10, x2, #12\n"
++    "dsb ishst\n"
++    "tlbi vae1is, x10\n"
++    "dsb ish\n"
++    "isb\n"
++    "str x5, [x4]\n"
++    "ldr x9, [x3]\n"
++    "lsr x10, x3, #12\n"
++    "dsb ishst\n"
++    "tlbi vae1is, x10\n"
++    "dsb ish\n"
++    "dsb ish\n"
++    "tlbi rvae1is, x6\n"
++    "dsb ish\n"
++    "isb\n"
++    "ret\n"
++);
++
++/*
++ * A range of 4 GiB at the 4 KiB granule (SCALE=3, NUM=15).  Its length is
++ * 2^32 bytes: a computation in 32 bits gives zero and the TLBI drops nothing.
++ */
++static int wide_phase(void)
++{
++    int bad = 0;
++
++    for (int r = 0; r < 16; r++) {
++        int first = (r * 97) % (NPG - 64);
++
++        for (int k = 0; k < NPG; k++) {
++            (void)read64(va_of(k));
++        }
++        /* the window last, so that its entries are the ones in the table */
++        for (int k = first; k < first + 64; k++) {
++            (void)read64(va_of(k));
++            set_pte(k, which[k] ^ 1);
++        }
++        asm volatile("dsb ishst" ::: "memory");
++        tlbi_range(va_of(first), 1ull << 20);
++        for (int k = first + 63; k >= first; k--) {
++            if (read64(va_of(k)) != tag(which[k], k, 0)) {
++                bad++;
++            }
++        }
++    }
++    return bad;
++}
++
++static int count_phase(void)
++{
++    uint64_t asm_page = (uint64_t)&cyc_drive_down;
++    int a = (int)((asm_page >> 12) & 63);
++    int bad = 0;
++
++    for (int t = 0; t < 16; t++) {
++        l2_table[((CYC_VA >> 21) & 0x1ff) + t] = (uint64_t)cyc_l3[t] | 3;
++    }
++    for (int i = 16; i < 40; i++) {
++        l2_alias[i] = (CYC_PA_BASE + ((uint64_t)(i - 16) << 21)) | 1 |
++                      PTE_AF | PTE_SH_IS;
++    }
++    asm volatile("dsb ishst\n\ttlbi vmalle1is\n\tdsb ish\n\tisb" ::: "memory");
++
++    for (int r = 0; r < CYC_ROUNDS; r++) {
++        int k = r % 7;   /* table 7 shares a slot with the code page */
++        uint64_t pte_page = (uint64_t)&cyc_l3[k][0];
++        int p = (int)((pte_page >> 12) & 63);
++        int i, zp, za;
++        uint64_t xva, yva, zpte, zasm, newpte;
++
++        if (p == a) {
++            ml_printf("FAIL: page table page and code page share a slot\n");
++            return 1;
++        }
++        /* a page two or four slots away from the code page, never the slot
++         * of the page table page */
++        i = (a + 2) & 63;
++        if (i == p) {
++            i = (a + 4) & 63;
++        }
++        i += 512 * k;
++        zp = (int)(((pte_page >> 12) - (CYC_VA >> 12)) & 4095);
++        za = (int)(((asm_page >> 12) - (CYC_VA >> 12)) & 4095);
++
++        CYC_ALIAS(CYC_XPA(i))[0] = tag(0, i, 0);
++        CYC_ALIAS(CYC_XPA2(i))[0] = tag(1, i, 0);
++        cyc_l3[k][i & 511] = pte_for((const void *)CYC_XPA(i));
++        cyc_l3[8 + k][i & 511] = pte_for((const void *)CYC_YPA(i));
++        cyc_l3[zp >> 9][zp & 511] = pte_for((const void *)CYC_ZPA(zp));
++        cyc_l3[za >> 9][za & 511] = pte_for((const void *)CYC_ZPA(za));
++        asm volatile("dsb ishst\n\ttlbi vmalle1is\n\tdsb ish\n\tisb"
++                     ::: "memory");
++
++        xva = (uint64_t)CYC_PG(i);
++        yva = (uint64_t)CYC_PG(i + CYC_NPG / 2);
++        zpte = (uint64_t)CYC_PG(zp);
++        zasm = (uint64_t)CYC_PG(za);
++        newpte = pte_for((const void *)CYC_XPA2(i));
++        cyc_drive_down(xva, yva, zpte, zasm, (uint64_t)&cyc_l3[k][i & 511],
++                       newpte, range_arg(xva, CYC_NPG / 2));
++        if (read64(xva) != tag(1, i, 0)) {
++            bad++;
++        }
++    }
++    return bad;
++}
++
+ int main(void)
+ {
+     uint64_t *ttb;
+@@ -141,19 +314,25 @@ int main(void)
+     for (int r = 0; r < ROUNDS; r++) {
+         static const int widths[] = { 8, 16, 33, 100, 192, 300, 512, 1024 };
+         int w = widths[rs % 8];
+-        int first, cw = (r & 1);
++        int first, wonly, cw = (r & 1);
+ 
+         rs ^= rs << 13;
+         rs ^= rs >> 17;
+         rs ^= rs << 5;
+-        first = rs % (NPG - w + 1);
++        /* every other round the window ends at the last mapped page: its
++         * entry is the last one of its TLB slot, no page read after it */
++        first = (r & 2) ? NPG - w : rs % (NPG - w + 1);
++        wonly = (r & 4) != 0;
+         gen++;
+ 
+-        /* fill the TLB with everything */
++        /* fill the TLB with everything; in a write-only round by writing, so
++         * that the entries hold a write slot and no read slot */
+         for (int k = 0; k < NPG; k++) {
+             uint64_t want = tag(which[k], k, 0);
+ 
+-            if (read64(va_of(k)) != want) {
++            if (wonly) {
++                *(volatile uint64_t *)va_of(k) = want;
++            } else if (read64(va_of(k)) != want) {
+                 bad++;
+             }
+         }
+@@ -170,6 +349,22 @@ int main(void)
+         asm volatile("dsb ishst\n\ttlbi vae1is, %0\n\tdsb ish\n\tisb"
+                      :: "r" ((BASE_VA + (3ull << 21)) >> 12) : "memory");
+ 
++        /* the window first, from its last page down */
++        for (int k = first + w - 1; k >= first; k--) {
++            if (wonly) {
++                uint64_t now = tag(which[k], k, gen);
++
++                *(volatile uint64_t *)va_of(k) = now;
++                if (PG(which[k], k)[0] != now ||
++                    PG(which[k] ^ 1, k)[0] != tag(which[k] ^ 1, k, 0)) {
++                    bad++;
++                }
++                PG(which[k], k)[0] = tag(which[k], k, 0);
++                PG(which[k] ^ 1, k)[0] = tag(which[k] ^ 1, k, 0);
++            } else if (read64(va_of(k)) != tag(which[k], k, 0)) {
++                bad++;
++            }
++        }
+         for (int k = 0; k < NPG; k++) {
+             if (read64(va_of(k)) != tag(which[k], k, 0)) {
+                 bad++;
+@@ -198,6 +393,16 @@ int main(void)
+         ml_printf("FAIL: %d stale or wrong reads\n", bad);
+         return 1;
+     }
++    {
++        int wide = wide_phase();
++        int count = count_phase();
++
++        if (wide || count) {
++            ml_printf("FAIL: %d stale or wrong reads (wide range %d, entry count %d)\n",
++                      wide + count, wide, count);
++            return 1;
++        }
++    }
+     ml_printf("OK\n");
+     return 0;
+ }
+-- 
+2.47.3
+
