@@ -19,7 +19,8 @@ SYS=$TREE/tests/tcg/aarch64/system
 # test name, extra QEMU arguments
 TESTS="asid-retain|-smp 4
 jc-alias|-smp 1
-tlb-range-scan|-smp 1"
+tlb-range-scan|-smp 1
+ldst-live|-smp 1"
 
 skip() { echo "tcg-system: $*" >&2; [ "${TCG_SYSTEM_REQUIRED:-0}" = 1 ] && exit 1; exit 77; }
 [ -x "$QEMU" ] || { echo "usage: $0 QEMU_BIN [QEMU_TREE]" >&2; exit 2; }

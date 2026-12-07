@@ -1,0 +1,512 @@
+From a9c2b1cc616a6a3a85f6dd6badebd00507db05df Mon Sep 17 00:00:00 2001
+From: wmehanna <wassimmehanna@gmail.com>
+Date: Mon, 7 Dec 2026 09:30:00 +0000
+Subject: [PATCH] fix(tcg): release the globals that a cold load or store
+ revived
+
+Patch 0009 keeps every global alive across a qemu_ld/qemu_st whose slow
+path stores the dirty globals, so that the fast path does not have to.
+That also revives the globals that are dead after the op, and nothing
+kills them again: a debug build fails the block-end check (every global
+is back in memory) on the first block of any program.
+
+Record which globals are dead after such an op and release them once the
+op is emitted. An output of the op is left to the generic output path:
+the liveness pass marks every output dead before it revives the globals,
+so the mask cannot tell a dead output from one that is read after the
+op, and killing a live one would leave it in memory with a stale value.
+
+The cold path is used in system mode only, where every access has a slow
+path, and only when no global is indirect: the liveness of an indirect
+global is tracked by the second pass, which does not know the cold path.
+
+The liveness fix made tcg_op_ldst_cold() false for CONFIG_USER_ONLY, so
+the call to tcg_reg_alloc_ldst_cold() in tcg_reg_alloc_op() no longer has
+a definition to call and the linux-user build fails to compile. Guard the
+call the same way.
+
+Red-team findings on the fix:
+
+- la_global_live() wrote ldst_dead_words only when the array grew, so a
+  change of nb_globals between two translations would index the masks
+  with the old word count. Reallocate when the word count changes.
+
+- tcg_register_thread() copies tcg_init_ctx, so a context inherited the
+  mask array of the initial context. Reset it: the masks are per vCPU
+  and nothing protects them across contexts.
+
+Regression test: tests/tcg/aarch64/system/ldst-live.c
+---
+ include/tcg/tcg.h                    |   5 +
+ tcg/tcg.c                            | 113 ++++++++++++-
+ tests/tcg/aarch64/system/ldst-live.c | 236 +++++++++++++++++++++++++++
+ 3 files changed, 346 insertions(+), 8 deletions(-)
+ create mode 100644 tests/tcg/aarch64/system/ldst-live.c
+
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+index 2a3e8f8..236c423 100644
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -366,6 +366,11 @@ typedef struct TCGLdstCold {
+ 
+ struct TCGContext {
+     TCGLdstCold ldst_cold;
++    /* Cold qemu_ld/qemu_st: one mask per op of the globals dead after it. */
++    uint64_t *ldst_dead;
++    unsigned nb_ldst_dead;
++    unsigned ldst_dead_size;
++    unsigned ldst_dead_words;
+     uintptr_t pool_cur, pool_end;
+     TCGPool *pool_first, *pool_current, *pool_first_large;
+     int nb_labels;
+diff --git a/tcg/tcg.c b/tcg/tcg.c
+index 16d1307..87f7b07 100644
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -97,6 +97,15 @@ typedef struct QEMU_PACKED {
+     DebugFrameFDEHeader fde;
+ } DebugFrameHeader;
+ 
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++/* op->life: index + 1 of the mask of the globals dead after a cold op. */
++#define LDST_COLD_DEAD_SHIFT 16
++#define LDST_COLD_DEAD_MASK  0xffffU
++#define LDST_COLD_LIFE       (LDST_COLD_DEAD_MASK << LDST_COLD_DEAD_SHIFT)
++#else
++#define LDST_COLD_LIFE       0
++#endif
++
+ struct TCGLabelQemuLdst {
+     bool is_ld;             /* qemu_ld: true, qemu_st: false */
+     MemOpIdx oi;
+@@ -1299,6 +1308,11 @@ void tcg_register_thread(void)
+     unsigned int i, n;
+ 
+     *s = tcg_init_ctx;
++    /* The masks of the cold load/store path are per context.  */
++    s->ldst_dead = NULL;
++    s->ldst_dead_size = 0;
++    s->nb_ldst_dead = 0;
++    s->ldst_dead_words = 0;
+ 
+     /* Relink mem_base.  */
+     for (i = 0, n = tcg_init_ctx.nb_globals; i < n; ++i) {
+@@ -1967,6 +1981,7 @@ void tcg_func_start(TCGContext *s)
+ {
+     tcg_pool_reset(s);
+     s->ldst_cold.valid = false;
++    s->nb_ldst_dead = 0;
+     s->nb_temps = s->nb_globals;
+ 
+     /* No temps have been previously allocated for size or locality.  */
+@@ -3128,8 +3143,8 @@ void tcg_dump_ops(TCGContext *s, FILE *f, bool have_prefs)
+             }
+         }
+ 
+-        if (op->life) {
+-            unsigned life = op->life;
++        if (op->life & ~LDST_COLD_LIFE) {
++            unsigned life = op->life & ~LDST_COLD_LIFE;
+ 
+             if (life & (SYNC_ARG * 3)) {
+                 ne_fprintf(f, "  sync:");
+@@ -3763,28 +3778,59 @@ static void la_bb_end(TCGContext *s, int ng, int nt)
+ }
+ 
+ /* liveness analysis: sync globals back to memory.  */
++/*
++ * A qemu_ld/qemu_st built with TCG_TARGET_HAS_LDST_COLD stores the dirty
++ * globals on its slow path, so they need not be in memory on the fast path.
++ * That needs a slow path for every access (system mode only) and globals
++ * that the register allocator itself can record (no indirect globals).
++ */
+ static inline bool tcg_op_ldst_cold(TCGOpcode opc)
+ {
+-#ifdef TCG_TARGET_HAS_LDST_COLD
+-    return opc == INDEX_op_qemu_ld || opc == INDEX_op_qemu_st;
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++    return tcg_ctx->nb_indirects == 0
++        && (opc == INDEX_op_qemu_ld || opc == INDEX_op_qemu_st);
+ #else
+     return false;
+ #endif
+ }
+ 
+-/* liveness analysis: the op may fault, so globals are live but not synced */
+-static void la_global_live(TCGContext *s, int ng)
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++/*
++ * liveness analysis: the op may fault, so globals are live but not synced.
++ * Returns the index + 1 of a mask of the globals that are dead after the op:
++ * the allocator frees them once the op is emitted, so that they do not stay
++ * in registers until the end of the block.
++ */
++static unsigned la_global_live(TCGContext *s, int ng)
+ {
++    unsigned words = (ng + 63) / 64;
++    unsigned idx;
++    uint64_t *mask;
+     int i;
+ 
++    if (s->nb_ldst_dead == s->ldst_dead_size || s->ldst_dead_words != words) {
++        s->ldst_dead_size = MAX(s->ldst_dead_size * 2, 64);
++        s->ldst_dead = g_renew(uint64_t, s->ldst_dead,
++                               s->ldst_dead_size * words);
++        s->ldst_dead_words = words;
++    }
++    idx = s->nb_ldst_dead++;
++    mask = &s->ldst_dead[idx * words];
++    memset(mask, 0, words * sizeof(uint64_t));
++
+     for (i = 0; i < ng; ++i) {
+         int state = s->temps[i].state;
++        if (state & TS_DEAD) {
++            mask[i / 64] |= 1ULL << (i % 64);
++        }
+         s->temps[i].state = state & ~TS_DEAD;
+         if (state == TS_DEAD) {
+             la_reset_pref(&s->temps[i]);
+         }
+     }
++    return idx + 1;
+ }
++#endif
+ 
+ static void la_global_sync(TCGContext *s, int ng)
+ {
+@@ -4266,7 +4312,10 @@ liveness_pass_1(TCGContext *s)
+                  * without forcing a store at their definition.
+                  */
+                 assert_carry_dead(s);
+-                la_global_live(s, nb_globals);
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++                arg_life |= la_global_live(s, nb_globals)
++                            << LDST_COLD_DEAD_SHIFT;
++#endif
+             } else if (def->flags & TCG_OPF_SIDE_EFFECTS) {
+                 assert_carry_dead(s);
+                 la_global_sync(s, nb_globals);
+@@ -5206,7 +5255,7 @@ static void tcg_reg_alloc_dup(TCGContext *s, const TCGOp *op)
+     }
+ }
+ 
+-#ifdef TCG_TARGET_HAS_LDST_COLD
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
+ /*
+  * Prepare a qemu_ld/qemu_st.  The fast path clobbers only the registers
+  * in tcg_target_ldst_scratch_regs.  Everything the slow path has to do
+@@ -5265,6 +5314,47 @@ static void tcg_reg_alloc_ldst_cold(TCGContext *s, TCGRegSet allocated_regs)
+ }
+ #endif
+ 
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++/*
++ * Free the globals that are dead after a cold qemu_ld/qemu_st.  The slow
++ * path stored them if it ran and nothing reads them after the op, so their
++ * registers are free.  Without this a global that the op revived would stay
++ * allocated until the end of the block.
++ *
++ * An output of the op is never freed here, whatever the mask says: the
++ * liveness pass marks every output dead before it revives the globals, so
++ * the mask cannot tell an output that is dead after the op from one that is
++ * read after it.  The generic output path syncs or kills it by its own life
++ * bits; killing a live output here would leave it in memory with a stale
++ * value.
++ */
++static void tcg_reg_alloc_ldst_cold_free(TCGContext *s, const TCGOp *op)
++{
++    const TCGOpDef *def = &tcg_op_defs[op->opc];
++    unsigned idx = (op->life >> LDST_COLD_DEAD_SHIFT) & LDST_COLD_DEAD_MASK;
++    const uint64_t *mask;
++    int i, k;
++
++    if (idx == 0) {
++        return;
++    }
++    mask = &s->ldst_dead[(idx - 1) * s->ldst_dead_words];
++    for (i = 0; i < s->nb_globals; i++) {
++        if (!(mask[i / 64] >> (i % 64) & 1)) {
++            continue;
++        }
++        for (k = 0; k < def->nb_oargs; k++) {
++            if (arg_temp(op->args[k]) == &s->temps[i]) {
++                break;
++            }
++        }
++        if (k == def->nb_oargs) {
++            temp_dead(s, &s->temps[i]);
++        }
++    }
++}
++#endif
++
+ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
+ {
+     const TCGLifeData arg_life = op->life;
+@@ -5536,7 +5626,9 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
+     } else if (def->flags & TCG_OPF_BB_END) {
+         tcg_reg_alloc_bb_end(s, i_allocated_regs);
+     } else if (tcg_op_ldst_cold(op->opc)) {
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
+         tcg_reg_alloc_ldst_cold(s, i_allocated_regs);
++#endif
+         goto satisfy_outputs;
+     } else {
+         if (def->flags & TCG_OPF_CALL_CLOBBER) {
+@@ -5939,6 +6031,11 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
+             temp_dead(s, ts);
+         }
+     }
++#if defined(TCG_TARGET_HAS_LDST_COLD) && !defined(CONFIG_USER_ONLY)
++    if (tcg_op_ldst_cold(op->opc)) {
++        tcg_reg_alloc_ldst_cold_free(s, op);
++    }
++#endif
+ }
+ 
+ static void load_arg_reg(TCGContext *s, TCGReg reg, TCGTemp *ts,
+diff --git a/tests/tcg/aarch64/system/ldst-live.c b/tests/tcg/aarch64/system/ldst-live.c
+new file mode 100644
+index 0000000..7749768
+--- /dev/null
++++ b/tests/tcg/aarch64/system/ldst-live.c
+@@ -0,0 +1,236 @@
++/*
++ * A load or store must not keep a guest register alive that nothing reads
++ * after it.
++ *
++ * The cold load/store path of the TCG x86-64 backend stores the dirty guest
++ * registers on its slow path only, so the liveness analysis keeps every
++ * global alive across such an op. A global that is dead after the op has to
++ * be released there. Left in a register it fails the block-end check of a
++ * debug build (every global is back in memory) and it holds a register for
++ * the rest of the block.
++ *
++ * Every case below is one block in which loads and stores are followed by
++ * registers that are overwritten or never read, mixed with values that are
++ * read after them. The results must be exact, in release and in a debug
++ * build.
++ *
++ * Copyright (c) 2026 Snapintosh contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include <stdint.h>
++#include <minilib.h>
++
++#define ROUNDS 200
++
++static uint64_t buf[8] __attribute__((aligned(64)));
++
++#define CASE(name, body)                                               \
++    ".globl " name "\n"                                                \
++    ".balign 64\n"                                                     \
++    name ":\n"                                                         \
++    body "\n"
++
++/*
++ * A: the result of a literal load is never read, four registers are written
++ * between it and a second load, and the block ends in an indirect branch.
++ */
++asm(CASE("ll_case_indirect",
++         "    ldr x1, =0x1111\n"
++         "    mov x2, #0x20\n"
++         "    mov x3, #0x30\n"
++         "    mov x4, #0x40\n"
++         "    mov x5, #0x50\n"
++         "    ldr x6, =1f\n"
++         "    br x6\n"
++         "1:  add x0, x2, x3\n"
++         "    add x0, x0, x4\n"
++         "    add x0, x0, x5\n"
++         "    ret\n")
++    /*
++     * B: a register is stored and overwritten before anything reads it.
++     */
++    CASE("ll_case_st_overwrite",
++         "    ldr x2, [x0]\n"
++         "    add x1, x2, #5\n"
++         "    str x1, [x0, #8]\n"
++         "    mov x1, #6\n"
++         "    ldr x3, [x0, #8]\n"
++         "    add x0, x1, x3\n"
++         "    ret\n")
++    /*
++     * C: a load whose result is overwritten, then a load that is read.
++     */
++    CASE("ll_case_ld_overwrite",
++         "    ldr x1, [x0]\n"
++         "    mov x1, #3\n"
++         "    ldr x2, [x0, #8]\n"
++         "    add x0, x1, x2\n"
++         "    ret\n")
++    /*
++     * D: a load that is never read, then a conditional branch.
++     */
++    CASE("ll_case_ld_cbranch",
++         "    ldr x1, [x0, #16]\n"
++         "    ldr x2, [x0]\n"
++         "    cbz x2, 1f\n"
++         "    mov x2, #1\n"
++         "1:  add x0, x2, #1\n"
++         "    ret\n")
++    /*
++     * E: two loads, a store of the first, both overwritten or read late.
++     */
++    CASE("ll_case_two_ld_st",
++         "    ldr x1, [x0]\n"
++         "    ldr x2, [x0, #8]\n"
++         "    str x1, [x0, #16]\n"
++         "    mov x1, #9\n"
++         "    add x0, x1, x2\n"
++         "    ret\n")
++    /*
++     * F: stores of dead registers with a live register between them, and a
++     * load that is never read before a store to the same address.
++     */
++    CASE("ll_case_st_pair",
++         "    ldr x1, [x0]\n"
++         "    str x1, [x0, #24]\n"
++         "    ldr x2, [x0, #8]\n"
++         "    str x2, [x0, #32]\n"
++         "    ldr x3, [x0, #24]\n"
++         "    str x3, [x0, #40]\n"
++         "    ldr x4, [x0, #32]\n"
++         "    add x0, x3, x4\n"
++         "    ret\n")
++    /*
++     * G: the result of a load is read, then overwritten by an op that reads
++     * it again.  Nothing between the load and the block end needs the load to
++     * store its result, so the value has to stay reachable for both readers.
++     */
++    CASE("ll_case_ld_read_redef",
++         "    ldr x1, [x0]\n"
++         "    add x2, x1, #1\n"
++         "    add x1, x1, #2\n"
++         "    add x0, x1, x2\n"
++         "    ret\n")
++    /*
++     * H: the same shape with a store between the load and the redefinition,
++     * and a second load whose result is read and then redefined.
++     */
++    CASE("ll_case_ld_st_redef",
++         "    ldr x1, [x0]\n"
++         "    str x1, [x0, #16]\n"
++         "    ldr x2, [x0, #8]\n"
++         "    add x1, x1, x2\n"
++         "    add x2, x2, x1\n"
++         "    add x0, x1, x2\n"
++         "    ret\n")
++    /*
++     * I: fourteen registers stay live across one more load, more than the
++     * nine call-clobbered host registers the slow path can have to save.
++     */
++    CASE("ll_case_many_live",
++         "    ldr x1, [x0]\n"
++         "    ldr x2, [x0]\n"
++         "    ldr x3, [x0]\n"
++         "    ldr x4, [x0]\n"
++         "    ldr x5, [x0]\n"
++         "    ldr x6, [x0]\n"
++         "    ldr x7, [x0]\n"
++         "    ldr x8, [x0]\n"
++         "    ldr x9, [x0]\n"
++         "    ldr x10, [x0]\n"
++         "    ldr x11, [x0]\n"
++         "    ldr x12, [x0]\n"
++         "    ldr x13, [x0]\n"
++         "    ldr x14, [x0]\n"
++         "    ldr x15, [x0, #8]\n"
++         "    add x0, x1, x2\n"
++         "    add x0, x0, x3\n"
++         "    add x0, x0, x4\n"
++         "    add x0, x0, x5\n"
++         "    add x0, x0, x6\n"
++         "    add x0, x0, x7\n"
++         "    add x0, x0, x8\n"
++         "    add x0, x0, x9\n"
++         "    add x0, x0, x10\n"
++         "    add x0, x0, x11\n"
++         "    add x0, x0, x12\n"
++         "    add x0, x0, x13\n"
++         "    add x0, x0, x14\n"
++         "    add x0, x0, x15\n"
++         "    ret\n"));
++
++extern uint64_t ll_case_indirect(uint64_t *in);
++extern uint64_t ll_case_st_overwrite(uint64_t *in);
++extern uint64_t ll_case_ld_overwrite(uint64_t *in);
++extern uint64_t ll_case_ld_cbranch(uint64_t *in);
++extern uint64_t ll_case_two_ld_st(uint64_t *in);
++extern uint64_t ll_case_st_pair(uint64_t *in);
++extern uint64_t ll_case_ld_read_redef(uint64_t *in);
++extern uint64_t ll_case_ld_st_redef(uint64_t *in);
++extern uint64_t ll_case_many_live(uint64_t *in);
++
++static int fails;
++
++static void check(const char *name, uint64_t got, uint64_t want)
++{
++    if (got != want) {
++        if (fails < 20) {
++            ml_printf("FAIL %s: %lx, want %lx\n", name, (unsigned long)got,
++                      (unsigned long)want);
++        }
++        fails++;
++    }
++}
++
++int main(void)
++{
++    ml_printf("Dead registers after a load or a store\n");
++    for (unsigned i = 0; i < ROUNDS; i++) {
++        uint64_t a = 0x1000 + i;
++        uint64_t b = 0x2000 + i * 3;
++        int n;
++
++        for (n = 0; n < 9; n++) {
++            buf[0] = a;
++            buf[1] = b;
++            buf[2] = 0;
++            buf[3] = 0;
++            buf[4] = 0;
++            buf[5] = 0;
++            switch (n) {
++            case 0:
++                check("indirect", ll_case_indirect(buf), 0xe0);
++                break;
++            case 1:
++                check("st_overwrite", ll_case_st_overwrite(buf), 6 + a + 5);
++                break;
++            case 2:
++                check("ld_overwrite", ll_case_ld_overwrite(buf), 3 + b);
++                break;
++            case 3:
++                check("ld_cbranch", ll_case_ld_cbranch(buf), 2);
++                break;
++            case 4:
++                check("two_ld_st", ll_case_two_ld_st(buf), 9 + b);
++                break;
++            case 5:
++                check("st_pair", ll_case_st_pair(buf), a + b);
++                check("st_pair stored", buf[5], a);
++                break;
++            case 6:
++                check("ld_read_redef", ll_case_ld_read_redef(buf), 2 * a + 3);
++                break;
++            case 7:
++                check("ld_st_redef", ll_case_ld_st_redef(buf), 2 * a + 3 * b);
++                check("ld_st_redef stored", buf[2], a);
++                break;
++            default:
++                check("many_live", ll_case_many_live(buf), 14 * a + b);
++                break;
++            }
++        }
++    }
++    ml_printf(fails ? "FAILED\n" : "OK\n");
++    return fails != 0;
++}
+-- 
+2.47.3
+
