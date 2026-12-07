@@ -296,4 +296,5 @@ snapintosh         CLI (bash)             pins.env           pinned commits, Amb
 lib/               snapctl, benchctl (bench), memfdhold, vkparse, guest scripts (quiet, timed, sshd Interactive)
 mac/               vzinstall.swift (the Mac step)         patches/   Mesa lavapipe fix, Ambrosia patches
 docs/BLOCKERS.md   everything that stops a pure-Linux user      tests/     offline smoke tests
+docs/PROFILE.md    where the QEMU CPU time goes in a boot, and the two ideas that measured no gain
 ```
