@@ -2,7 +2,6 @@ from pathlib import Path
 
 from osx_proxmox_next.defaults import (
     DEFAULT_ISO_DIR,
-    CpuInfo,
     _resolve_iso_path,
     _xeon_hedt_cpu_model,
     default_disk_gb,
