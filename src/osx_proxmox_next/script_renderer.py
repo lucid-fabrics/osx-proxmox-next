@@ -291,21 +291,25 @@ def _inject_restrictevents_script(opencore_path: Path) -> str:
 
 def _loop_cleanup_script(opencore_path: Path, dest: Path) -> str:
     """Return bash snippet for loop device trap and stale cleanup."""
+    # One brace group: the inner ';' separators must not end the caller's '&&'
+    # chain, or a failed guard before it would not stop the build.
     return (
-        f"SRC_LOOP=''; DEST_LOOP=''; OC_SCRATCH_DISK={shquote(str(dest))}; "
+        f"{{ SRC_LOOP=''; DEST_LOOP=''; OC_BUILD_OK=''; OC_SCRATCH_DISK={shquote(str(dest))}; "
         "OC_SRC=$(mktemp -d) && OC_DEST=$(mktemp -d) && export OC_SRC OC_DEST && "
-        "trap 'RC=$?; umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
+        "trap 'umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
         "[ -n \"$SRC_LOOP\" ] && losetup -d $SRC_LOOP 2>/dev/null; "
         "[ -n \"$DEST_LOOP\" ] && losetup -d $DEST_LOOP 2>/dev/null; "
         "rm -rf $OC_SRC $OC_DEST; "
-        # A failed build must not leave the 1 GB scratch disk behind (the import
-        # step, which removes it otherwise, never runs after a failure).
-        "[ $RC -eq 0 ] || rm -f \"$OC_SCRATCH_DISK\"' EXIT; "
+        # A build that did not finish (failure, Ctrl-C, step timeout) must not
+        # leave the 1 GB scratch disk behind: the import step, which removes it
+        # otherwise, never runs. $? is 0 after SIGTERM, so use a success flag.
+        "[ -n \"$OC_BUILD_OK\" ] || rm -f \"$OC_SCRATCH_DISK\"' EXIT; "
         "umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
         f'for lo in $(losetup -j {shquote(str(opencore_path))} -O NAME --noheadings 2>/dev/null); do '
         'umount -l $lo* 2>/dev/null; losetup -d $lo 2>/dev/null; done; '
         f'for lo in $(losetup -j {shquote(str(dest))} -O NAME --noheadings 2>/dev/null); do '
         'umount -l $lo* 2>/dev/null; losetup -d $lo 2>/dev/null; done; '
+        '[ -d "$OC_DEST" ]; } && '
     )
 
 
@@ -369,11 +373,13 @@ def _build_oc_disk_script(
         # Private scratch folder: refuse a symlink or a folder owned by someone else
         f'{{ mkdir -p -m 700 {scratch} && [ -d {scratch} ] && [ ! -L {scratch} ] && [ -O {scratch} ] || '
         f'{{ echo "ERROR: cannot use scratch folder {scratch}"; exit 1; }}; }} && '
-        f'rm -f {shquote(str(dest))} && '
         # Fail early with a clear message instead of a losetup cascade
         f'{{ [ -f {shquote(str(opencore_path))} ] || {{ echo "ERROR: OpenCore ISO not '
         f'found: {shquote(str(opencore_path))}. Hint: osx-next-cli download --macos {macos}"; false; }}; }} && '
         + _loop_cleanup_script(opencore_path, dest)
+        # Only now drop the old file: a stale loop device must be detached first
+        # (losetup -j cannot match a deleted file).
+        + f'rm -f {shquote(str(dest))} && '
         + _format_dest_oc_script(dest)
         + _mount_source_oc_script(opencore_path)
         # Copy OpenCore files (including hidden files)
@@ -391,5 +397,5 @@ def _build_oc_disk_script(
         "echo Auxiliary > $OC_DEST/.contentVisibility && "
         # Cleanup mounts (lazy unmount fallback for busy mounts)
         "{ umount $OC_SRC || umount -l $OC_SRC; } && losetup -d $SRC_LOOP && "
-        "{ umount $OC_DEST || umount -l $OC_DEST; } && losetup -d $DEST_LOOP"
+        "{ umount $OC_DEST || umount -l $OC_DEST; } && losetup -d $DEST_LOOP && OC_BUILD_OK=1"
     )
