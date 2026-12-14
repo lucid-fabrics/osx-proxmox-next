@@ -77,7 +77,7 @@ def _build_common_parser() -> argparse.ArgumentParser:
     common.add_argument("--cpu-model", type=str, default="",
                         help="Override QEMU CPU model (e.g. Skylake-Server-IBRS). Default: auto-detect")
     common.add_argument("--net-model", type=str, default="",
-                        help="NIC model: vmxnet3 (default) or e1000-82545em (recommended for Xeon/older Intel). Default: auto-detect")
+                        help="NIC model: vmxnet3 (default) or e1000-82545em")
     return common
 
 

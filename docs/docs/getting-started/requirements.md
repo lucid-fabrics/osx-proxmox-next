@@ -39,8 +39,8 @@ The suggested default is half the host's total RAM, capped to that same free-RAM
 | CPU Type | How It Works |
 |----------|-------------|
 | Intel (Skylake+) | Native host passthrough -- best performance |
-| Intel Xeon | Native host passthrough with `e1000` NIC (vmxnet3 unsupported on most Xeon hosts) |
-| Intel (pre-Skylake) | Penryn mode with `e1000` NIC for install stability |
+| Intel Xeon | Native host passthrough |
+| Intel (pre-Skylake) | Penryn mode for install stability |
 | AMD | Cascadelake-Server emulation -- functional but slower |
 
 All CPU types are auto-detected. No manual configuration needed.

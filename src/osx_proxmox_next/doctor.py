@@ -115,13 +115,23 @@ def _check_net(cfg: dict[str, str], vmid: int) -> DoctorCheck:
     if not net_val:
         return DoctorCheck("net0", Severity.WARN, "net0 not configured")
     model = _net_model_from_value(net_val)
-    good = ("vmxnet3", "e1000", "e1000-82545em")
+    if model == "e1000-82545em":
+        # Measured (issue #214): it links on Monterey but sends no frame at all
+        # in Ventura, Sonoma, Sequoia and Tahoe recoveries. Swap only the model so the
+        # MAC (Apple services) and the other options survive.
+        return DoctorCheck(
+            "net0",
+            Severity.WARN,
+            f"net0 model={model} - no network on macOS Ventura and later; use vmxnet3",
+            fix=f"qm set {vmid} --net0 vmxnet3{net_val.strip()[len(model):]}",
+        )
+    good = ("vmxnet3", "e1000")
     if any(model.startswith(m) for m in good):
         return DoctorCheck("net0", Severity.OK, f"net0 model={model} - native macOS driver")
     return DoctorCheck(
         "net0",
         Severity.FAIL,
-        f"net0 model={model} - macOS has no driver for this NIC; use vmxnet3 or e1000",
+        f"net0 model={model} - macOS has no driver for this NIC; use vmxnet3",
         fix=f"qm set {vmid} --net0 vmxnet3,bridge=vmbr0,firewall=0",
     )
 

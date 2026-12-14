@@ -163,19 +163,6 @@ def detect_cpu_vendor() -> str:
     return detect_cpu_info().vendor
 
 
-def detect_net_model(cpu: CpuInfo) -> str:
-    """Return the recommended NIC model for the given CPU.
-
-    Xeon and pre-Skylake Intel CPUs use e1000-82545em because vmxnet3
-    requires a kext from the OpenCore EFI that may not load cleanly during
-    installation on older hardware, silently degrading recovery downloads.
-    e1000-82545em has a native macOS driver and needs no kext.
-    """
-    if cpu.is_xeon or cpu.needs_penryn:
-        return "e1000-82545em"
-    return "vmxnet3"
-
-
 def _round_down_power_of_2(n: int) -> int:
     """Round down to the nearest power of 2 (minimum 2)."""
     p = 1

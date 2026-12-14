@@ -307,7 +307,7 @@ Runs checks against a VM's configuration to detect issues that prevent macOS fro
 | `cores` | FAIL/WARN | Non-power-of-2 values cause hangs at Apple logo |
 | `memory` | WARN | Should be ≥4096 MB for installer |
 | `cpu` | WARN | Should be `host` or `Cascadelake-Server` |
-| `net0` | FAIL | Must use `vmxnet3`, `e1000`, or `e1000-82545em` |
+| `net0` | FAIL/WARN | Must use `vmxnet3` or `e1000`; `e1000-82545em` warns because it gets no network from macOS Ventura on |
 | `agent` | WARN | Should be `enabled=1` for graceful shutdown |
 | `smbios1` | WARN | Must contain `uuid=` for Apple services |
 | `boot` | FAIL | Must not reference `ide3` (non-existent device) |

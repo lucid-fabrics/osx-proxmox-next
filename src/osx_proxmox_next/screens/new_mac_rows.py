@@ -20,8 +20,6 @@ VERSION_ORDER = ("tahoe", "sequoia", "sonoma", "ventura", "monterey")
 PENRYN_HINT_DETECTED = ("Older Intel CPU detected (pre-Skylake). Penryn mode improves macOS install "
                         "stability on this hardware.")
 PENRYN_HINT_OTHER = "Only for older Intel CPUs. Xeon chips use the host CPU."
-E1000_HINT_DETECTED = ("Xeon or older Intel detected. e1000 needs no kext and avoids slow recovery downloads.")
-E1000_HINT_OTHER = "vmxnet3 is the default and is the faster of the two."
 
 MORE_ROWS = ("vmid", "bridge", "vlan", "iso_dir", "installer_path", "existing_uuid", "penryn", "nic",
              "vmgenid", "mac", "force")

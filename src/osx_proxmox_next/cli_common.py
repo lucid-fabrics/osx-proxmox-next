@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .assets import required_assets, suggested_fetch_commands
-from .defaults import detect_cpu_info, detect_iso_storage, detect_net_model
+from .defaults import detect_iso_storage
 from .domain import VmConfig, validate_config
 from .downloader import ensure_restrictevents
 from .services import run_download_worker
@@ -37,7 +37,9 @@ def config_from_args(args: argparse.Namespace) -> VmConfig:
         verbose_boot=args.verbose_boot,
         iso_dir=getattr(args, "iso_dir", "") or "",
         cpu_model=getattr(args, "cpu_model", "") or "",
-        net_model=getattr(args, "net_model", "") or detect_net_model(detect_cpu_info()),
+        # vmxnet3 on every host: macOS ships its driver, while e1000-82545em never
+        # sends a frame in recent recoveries (issue #214)
+        net_model=getattr(args, "net_model", "") or "vmxnet3",
     )
 
 
