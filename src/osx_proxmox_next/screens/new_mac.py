@@ -70,7 +70,6 @@ class NewMacScreen(OsxScreen):
         st.storage = self.targets[0]
         st.iso_dir = self.facts.iso_dir
         st.use_penryn = self.facts.cpu.needs_penryn
-        st.e1000 = self.facts.cpu.is_xeon or self.facts.cpu.needs_penryn
         presets = self._presets()
         balanced = presets["balanced"]
         st.custom_cores, st.custom_memory_gb, st.custom_disk_gb = (

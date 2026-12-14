@@ -258,8 +258,8 @@ async def test_more_holds_the_detection_defaults_and_the_hint_rules(monkeypatch)
         assert inp(screen, "#r-iso").value == "/var/lib/vz/template/iso" and inp(screen, "#r-vlan").value == ""
         penryn = row_text(screen, "#r-penryn")
         assert "On" in penryn and "Older Intel CPU detected" in penryn         # the hint follows detection
-        assert "e1000" in row_text(screen, "#r-nic")
-        assert screen.state.use_penryn and screen.state.e1000
+        assert "vmxnet3" in row_text(screen, "#r-nic")                         # no e1000 on old Intel (#214)
+        assert screen.state.use_penryn and not screen.state.e1000
         screen.query_one("#r-penryn").focus()
         await pilot.press("left")                                              # off: 4 -> balanced cores, custom size
         assert not screen.state.use_penryn and "Older Intel CPU detected" in row_text(screen, "#r-penryn")

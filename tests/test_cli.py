@@ -110,28 +110,32 @@ def test_cli_plan_net_model_e1000(monkeypatch, capsys):
     assert "e1000-82545em" in captured.out
 
 
-def test_cli_plan_net_model_default_vmxnet3(monkeypatch, capsys):
-    """Omitting --net-model defaults to vmxnet3 on a modern non-Xeon CPU."""
+@pytest.mark.parametrize("cpu_kwargs", [
+    dict(vendor="Intel", model_name="Intel(R) Core(TM) i7-10700K", family=6, model=165,
+         needs_emulated_cpu=False, needs_penryn=False, is_xeon=False),
+    dict(vendor="Intel", model_name="Intel(R) Xeon(R) CPU E5-2690 v3", family=6, model=63,
+         needs_emulated_cpu=False, needs_penryn=False, is_xeon=True),
+    dict(vendor="Intel", model_name="Intel(R) Core(TM) i7-4770K", family=6, model=60,
+         needs_emulated_cpu=False, needs_penryn=True, is_xeon=False),
+], ids=["modern-intel", "xeon", "pre-skylake"])
+def test_cli_plan_net_model_defaults_to_vmxnet3_on_every_cpu(monkeypatch, capsys, cpu_kwargs):
+    """Omitting --net-model gives vmxnet3, Xeon and pre-Skylake included (issue #214).
+
+    e1000-82545em never sends a frame in a Sequoia recovery, so it must not be
+    picked for any host."""
     from osx_proxmox_next.assets import AssetCheck
     from osx_proxmox_next.defaults import CpuInfo
     monkeypatch.setattr(
         cli_common, "required_assets",
         lambda cfg: [AssetCheck("OC", Path("/tmp/oc.iso"), True, ""), AssetCheck("Rec", Path("/tmp/rec.iso"), True, "")],
     )
-    # Simulate a modern non-Xeon Intel CPU so the real detect_net_model logic
-    # runs and selects vmxnet3 (Xeon/pre-Skylake would pick e1000-82545em).
-    modern_cpu = CpuInfo(
-        vendor="Intel", model_name="Intel(R) Core(TM) i7-10700K",
-        family=6, model=165, needs_emulated_cpu=False,
-        needs_penryn=False, is_xeon=False,
-    )
-    # config_from_args lives in cli_common and looks detect_cpu_info up there.
-    monkeypatch.setattr(cli_common, "detect_cpu_info", lambda: modern_cpu)
-    monkeypatch.setattr(cli_module, "detect_cpu_info", lambda: modern_cpu)
+    cpu = CpuInfo(**cpu_kwargs)
+    monkeypatch.setattr(cli_module, "detect_cpu_info", lambda: cpu)
     rc = run_cli(_plan_args())
     assert rc == 0
     captured = capsys.readouterr()
     assert "vmxnet3" in captured.out
+    assert "e1000" not in captured.out
 
 
 def test_cli_plan_hedt_xeon_cpu_display(monkeypatch, capsys):

@@ -79,7 +79,7 @@ macOS needs a power-of-2 core count. The presets use one. If you pick Custom, st
 :::
 
 :::note
-Xeon and pre-Skylake Intel CPUs are detected automatically. Xeon keeps `-cpu host`, and older consumer Intel gets Penryn mode with an `e1000` NIC. The **CPU model** row under **More** shows what was detected.
+Xeon and pre-Skylake Intel CPUs are detected automatically. Xeon keeps `-cpu host`, and older consumer Intel gets Penryn mode. The **CPU model** row under **More** shows what was detected.
 :::
 
 Errors appear in a fixed area on the screen and move the focus to the first row that needs attention.

@@ -235,9 +235,18 @@ def test_check_net_ok_e1000():
     assert check.severity == Severity.OK
 
 
-def test_check_net_ok_e1000_82545em():
-    check = _check_net({"net0": "e1000-82545em=AA:BB:CC:DD:EE:FF,bridge=vmbr0"}, 100)
-    assert check.severity == Severity.OK
+def test_check_net_warns_on_e1000_82545em_and_keeps_the_mac():
+    """e1000-82545em gets no link from Ventura on (issue #214); the fix swaps
+    only the model so the MAC, bridge and VLAN survive."""
+    check = _check_net({"net0": "e1000-82545em=AA:BB:CC:DD:EE:FF,bridge=vmbr1,tag=20"}, 100)
+    assert check.severity == Severity.WARN
+    assert "Ventura" in check.message
+    assert check.fix == "qm set 100 --net0 vmxnet3=AA:BB:CC:DD:EE:FF,bridge=vmbr1,tag=20"
+
+
+def test_check_net_e1000_82545em_without_a_mac():
+    check = _check_net({"net0": "e1000-82545em,bridge=vmbr0"}, 100)
+    assert check.fix == "qm set 100 --net0 vmxnet3,bridge=vmbr0"
 
 
 def test_check_net_fail_virtio():

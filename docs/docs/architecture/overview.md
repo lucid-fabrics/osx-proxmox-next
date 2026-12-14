@@ -137,8 +137,8 @@ The planner selects CPU arguments based on detected hardware:
 | Intel (non-hybrid)          | `host` passthrough       |
 | Intel hybrid (12th gen+)    | `Cascadelake-Server`     |
 | AMD                         | `Cascadelake-Server`     |
-| Intel Xeon                  | `host` passthrough (with `e1000` NIC) |
-| Intel pre-Skylake (Penryn)  | `Penryn` emulation (with `e1000` NIC) |
+| Intel Xeon                  | `host` passthrough       |
+| Intel pre-Skylake (Penryn)  | `Penryn` emulation       |
 | Manual override             | User-specified model     |
 
 AMD and hybrid Intel use Cascadelake-Server emulation because macOS hardware validation fails on non-standard topologies.
