@@ -23,6 +23,10 @@ _APPLE_OSK = "ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
 
 _OC_DISK_SIZE_MB = 1024
 
+# Folder (under the system temp dir) that holds the per-VM OpenCore boot disk
+# while it is being built and imported. Host-local on purpose.
+OC_SCRATCH_DIRNAME = "osx-proxmox-next"
+
 # A macOS install reboots two or three times, and the picker lists the attached
 # recovery disk ahead of the installer. Any non-zero timeout therefore auto-boots
 # recovery on every reboot and the install silently never finishes. 0 disables
@@ -288,12 +292,15 @@ def _inject_restrictevents_script(opencore_path: Path) -> str:
 def _loop_cleanup_script(opencore_path: Path, dest: Path) -> str:
     """Return bash snippet for loop device trap and stale cleanup."""
     return (
-        "SRC_LOOP=''; DEST_LOOP=''; "
+        f"SRC_LOOP=''; DEST_LOOP=''; OC_SCRATCH_DISK={shquote(str(dest))}; "
         "OC_SRC=$(mktemp -d) && OC_DEST=$(mktemp -d) && export OC_SRC OC_DEST && "
-        "trap 'umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
+        "trap 'RC=$?; umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
         "[ -n \"$SRC_LOOP\" ] && losetup -d $SRC_LOOP 2>/dev/null; "
         "[ -n \"$DEST_LOOP\" ] && losetup -d $DEST_LOOP 2>/dev/null; "
-        "rm -rf $OC_SRC $OC_DEST' EXIT; "
+        "rm -rf $OC_SRC $OC_DEST; "
+        # A failed build must not leave the 1 GB scratch disk behind (the import
+        # step, which removes it otherwise, never runs after a failure).
+        "[ $RC -eq 0 ] || rm -f \"$OC_SCRATCH_DISK\"' EXIT; "
         "umount $OC_SRC 2>/dev/null; umount $OC_DEST 2>/dev/null; "
         f'for lo in $(losetup -j {shquote(str(opencore_path))} -O NAME --noheadings 2>/dev/null); do '
         'umount -l $lo* 2>/dev/null; losetup -d $lo 2>/dev/null; done; '
@@ -357,7 +364,12 @@ def _build_oc_disk_script(
         smbios_rom=smbios_rom, smbios_model=smbios_model,
     )
 
+    scratch = shquote(str(dest.parent))
     return (
+        # Private scratch folder: refuse a symlink or a folder owned by someone else
+        f'{{ mkdir -p -m 700 {scratch} && [ -d {scratch} ] && [ ! -L {scratch} ] && [ -O {scratch} ] || '
+        f'{{ echo "ERROR: cannot use scratch folder {scratch}"; exit 1; }}; }} && '
+        f'rm -f {shquote(str(dest))} && '
         # Fail early with a clear message instead of a losetup cascade
         f'{{ [ -f {shquote(str(opencore_path))} ] || {{ echo "ERROR: OpenCore ISO not '
         f'found: {shquote(str(opencore_path))}. Hint: osx-next-cli download --macos {macos}"; false; }}; }} && '

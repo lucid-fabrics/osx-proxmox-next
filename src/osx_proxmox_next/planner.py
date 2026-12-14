@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import tempfile
 from pathlib import Path
 from shlex import quote as shquote
 
@@ -11,6 +12,7 @@ from .infrastructure import VmInfo, fetch_vm_info  # noqa: F401 (re-exported, ca
 from .script_renderer import (
     PICKER_TIMEOUT_INSTALLED,
     _APPLE_OSK,
+    OC_SCRATCH_DIRNAME,
     _build_oc_disk_script,
     _partprobe_retry_snippet,
 )
@@ -81,6 +83,17 @@ def _cpu_args(cpu: CpuInfo, override: str = "") -> str:
     return "-cpu host,kvm=on,vendor=GenuineIntel,+hypervisor,+invtsc,vmware-cpuid-freq=on"
 
 
+def _oc_scratch_path(macos: str, vmid: str) -> Path:
+    """Host-local path for the per-VM OpenCore boot disk, a build intermediate.
+
+    It lives in the tool's own folder under the system temp dir (TMPDIR is
+    honoured, like mktemp does in the bash installer), never next to the source
+    image: that can sit on slow, shared or read-only ISO storage. The import
+    step removes it again.
+    """
+    return Path(tempfile.gettempdir()) / OC_SCRATCH_DIRNAME / f"opencore-{macos}-vm{vmid}.img"
+
+
 def build_plan(config: VmConfig) -> list[PlanStep]:
     issues = validate_config(config)
     if issues:
@@ -92,7 +105,7 @@ def build_plan(config: VmConfig) -> list[PlanStep]:
     extra_dirs = [Path(config.iso_dir)] if config.iso_dir else []
     recovery_raw = resolve_recovery_or_installer_path(config, extra_dirs=extra_dirs)
     opencore_path = resolve_opencore_path(config.macos, extra_dirs=extra_dirs)
-    oc_disk = opencore_path.parent / f"opencore-{config.macos}-vm{vmid}.img"
+    oc_disk = _oc_scratch_path(config.macos, vmid)
 
     macos_label = meta["label"]
     cpu = detect_cpu_info()
@@ -216,6 +229,9 @@ def _opencore_steps(ctx: _DiskBuildContext) -> list[PlanStep]:
             title="Import and attach OpenCore disk",
             argv=[
                 "bash", "-c",
+                # The scratch disk is only needed until the GPT header rewrite below.
+                # An EXIT trap removes it on success and on failure of any command.
+                f"trap 'rm -f {shquote(str(ctx.oc_disk))}' EXIT; "
                 "if qm disk import --help >/dev/null 2>&1; then IMPORT_CMD='qm disk import'; else IMPORT_CMD='qm importdisk'; fi && "
                 f'REF=$($IMPORT_CMD {shquote(ctx.vmid)} {shquote(str(ctx.oc_disk))} {shquote(ctx.config.storage)} 2>&1 | '
                 "grep 'successfully imported' | grep -oP \"'\\K[^']+\") && "
