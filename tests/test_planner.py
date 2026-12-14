@@ -161,6 +161,7 @@ def test_build_plan_uses_importdisk_for_opencore(monkeypatch) -> None:
     oc = next(step for step in steps if step.title == "Import and attach OpenCore disk")
     assert "qm importdisk" in oc.command
     assert "opencore-tahoe-vm901.img" in oc.command
+    assert "/mnt/pve" not in oc.command.split("opencore-tahoe-vm901.img")[0].split()[-1]
     assert "media=disk" in oc.command
     assert "pvesm path" in oc.command
     assert "dd if=" in oc.command
@@ -1109,3 +1110,183 @@ def test_apple_services_net0_keeps_vlan_tag():
     net0 = mac_step.argv[mac_step.argv.index("--net0") + 1]
     assert "tag=30" in net0
     assert "macaddr=" in net0
+
+
+def _scratch_plan(monkeypatch, tmp_path, tmpdir_name="scratch"):
+    import tempfile
+    import osx_proxmox_next.planner as planner
+
+    src = Path("/mnt/pve/Tower/template/iso/opencore-osx-proxmox-vm.iso")
+    iso_dir = tmp_path / "chosen-iso"
+    tmp = tmp_path / tmpdir_name
+    monkeypatch.setattr(planner, "resolve_opencore_path", lambda _m, extra_dirs=None: src)
+    monkeypatch.setattr(
+        planner, "resolve_recovery_or_installer_path",
+        lambda _c, extra_dirs=None: iso_dir / "sequoia-recovery.img",
+    )
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp))
+    cfg = _cfg("sequoia")
+    cfg.installer_path = ""
+    cfg.iso_dir = str(iso_dir)
+    steps = build_plan(cfg)
+    build = next(s for s in steps if s.title == "Build OpenCore boot disk")
+    imp = next(s for s in steps if s.title == "Import and attach OpenCore disk")
+    return src, iso_dir, tmp, build, imp
+
+
+def test_oc_boot_disk_is_built_in_local_temp_not_beside_source(monkeypatch, tmp_path) -> None:
+    src, iso_dir, tmp, build, imp = _scratch_plan(monkeypatch, tmp_path)
+    oc_disk = str(tmp / "osx-proxmox-next" / "opencore-sequoia-vm901.img")
+    # same path in the build step, the import and the GPT header rewrite
+    assert f"dd if=/dev/zero of={oc_disk} bs=1M" in build.command
+    assert f"sgdisk -Z {oc_disk}" in build.command
+    assert f"qm importdisk 901 {oc_disk} " in imp.command.replace("$IMPORT_CMD", "qm importdisk")
+    assert f"dd if={oc_disk} of=\"$DEV\" bs=512 count=2048" in imp.command
+    # never under the source dir, the chosen iso dir or any /mnt/pve storage
+    for cmd in (build.command, imp.command):
+        assert "opencore-sequoia-vm901.img" in cmd
+        assert str(src.parent) + "/opencore-sequoia" not in cmd
+        assert str(iso_dir) + "/opencore-sequoia" not in cmd
+        assert "/mnt/pve/Tower/template/iso/opencore-sequoia" not in cmd
+
+
+def test_oc_boot_disk_honours_tmpdir(monkeypatch, tmp_path) -> None:
+    (tmp_path / "bigtmp").mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "bigtmp"))
+    import tempfile
+    import osx_proxmox_next.planner as planner
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    path = planner._oc_scratch_path("sonoma", "7")
+    assert path == tmp_path / "bigtmp" / "osx-proxmox-next" / "opencore-sonoma-vm7.img"
+
+
+def test_oc_boot_disk_is_removed_on_import_and_on_build_failure(monkeypatch, tmp_path) -> None:
+    _src, _iso, tmp, build, imp = _scratch_plan(monkeypatch, tmp_path)
+    oc_disk = str(tmp / "osx-proxmox-next" / "opencore-sequoia-vm901.img")
+    # import step: EXIT trap is armed before anything can fail, and runs after the header rewrite
+    script = imp.argv[2]
+    assert f"trap 'rm -f {oc_disk}' EXIT" in script
+    assert script.index("trap 'rm -f") < script.index("qm set")
+    assert script.index("trap 'rm -f") < script.index("dd if=")
+    # build step: a failed build removes the half-built disk (executor stops at the failed step)
+    assert 'OC_SCRATCH_DISK=' + oc_disk in build.command
+    assert '[ -n "$OC_BUILD_OK" ] || rm -f "$OC_SCRATCH_DISK"' in build.command
+    assert build.argv[2].rstrip().endswith("&& OC_BUILD_OK=1")
+    # the old file is dropped only after stale loop devices were detached
+    assert build.command.index("losetup -j") < build.command.index(f"rm -f {oc_disk} &&")
+
+
+def test_oc_scratch_trap_removes_disk_when_build_fails(tmp_path) -> None:
+    import shutil
+    import subprocess
+    bash = shutil.which("bash")
+    dest = tmp_path / "osx-proxmox-next" / "opencore-x-vm1.img"
+    from osx_proxmox_next.script_renderer import _build_oc_disk_script
+    (tmp_path / "oc.iso").write_text("x")
+    script = _build_oc_disk_script(tmp_path / "oc.iso", tmp_path / "rec.img", dest, "sequoia")
+    # fake the host tools so the build gets as far as creating the disk, then fails at losetup
+    (tmp_path / "bin").mkdir()
+    for tool in ("sgdisk", "losetup", "umount", "partprobe"):
+        t = tmp_path / "bin" / tool
+        t.write_text("#!/bin/sh\n[ \"$(basename $0)\" = losetup ] && [ \"$1\" = -fP ] && exit 1\nexit 0\n")
+        t.chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "TMPDIR": str(tmp_path)}
+    res = subprocess.run([bash, "-c", script.replace("count=1024", "count=1")], env=env, capture_output=True, text=True)
+    assert res.returncode != 0
+    assert dest.parent.is_dir()
+    assert not dest.exists()
+
+
+def test_oc_scratch_script_refuses_a_symlinked_scratch_dir(tmp_path) -> None:
+    import shutil
+    import subprocess
+    from osx_proxmox_next.script_renderer import _build_oc_disk_script
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (tmp_path / "osx-proxmox-next").symlink_to(real)
+    dest = tmp_path / "osx-proxmox-next" / "opencore-x-vm1.img"
+    script = _build_oc_disk_script(tmp_path / "oc.iso", tmp_path / "rec.img", dest, "sequoia")
+    res = subprocess.run([shutil.which("bash"), "-c", script], capture_output=True, text=True)
+    assert res.returncode == 1
+    assert "cannot use scratch folder" in res.stdout
+    assert list(real.iterdir()) == []
+
+
+def _trap_harness(tmp_path, body: str):
+    """Real cleanup/trap fragment plus a stand-in build body, host tools stubbed."""
+    from osx_proxmox_next.script_renderer import _loop_cleanup_script
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    for tool in ("losetup", "umount"):
+        t = bindir / tool
+        t.write_text("#!/bin/sh\nexit 0\n")
+        t.chmod(0o755)
+    disk = tmp_path / "scratch" / "opencore-x-vm1.img"
+    disk.parent.mkdir(exist_ok=True)
+    disk.write_text("disk")
+    script = _loop_cleanup_script(tmp_path / "oc.iso", disk) + body
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "TMPDIR": str(tmp_path)}
+    return script, env, disk
+
+
+def test_oc_trap_keeps_disk_after_a_successful_build(tmp_path) -> None:
+    import shutil
+    import subprocess
+    script, env, disk = _trap_harness(tmp_path, "true && OC_BUILD_OK=1")
+    res = subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True)
+    assert res.returncode == 0
+    assert disk.exists()
+
+
+def test_oc_trap_removes_disk_after_a_failing_build(tmp_path) -> None:
+    import shutil
+    import subprocess
+    script, env, disk = _trap_harness(tmp_path, "false && OC_BUILD_OK=1")
+    res = subprocess.run([shutil.which("bash"), "-c", script], env=env, capture_output=True, text=True)
+    assert res.returncode != 0
+    assert not disk.exists()
+
+
+def test_oc_trap_removes_disk_when_the_build_is_sigterm_killed(tmp_path) -> None:
+    import os
+    import shutil
+    import signal
+    import subprocess
+    import time
+    ready = tmp_path / "ready"
+    script, env, disk = _trap_harness(tmp_path, f"touch {ready} && sleep 30 && OC_BUILD_OK=1")
+    proc = subprocess.Popen([shutil.which("bash"), "-c", script], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        for _ in range(100):
+            if ready.exists():
+                break
+            time.sleep(0.1)
+        assert ready.exists()
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=20)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert not disk.exists()
+
+
+def test_oc_build_script_stops_when_the_source_image_is_missing(tmp_path) -> None:
+    import shutil
+    import subprocess
+    from osx_proxmox_next.script_renderer import _build_oc_disk_script
+    dest = tmp_path / "osx-proxmox-next" / "opencore-x-vm1.img"
+    script = _build_oc_disk_script(tmp_path / "missing.iso", tmp_path / "rec.img", dest, "sequoia")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for tool in ("sgdisk", "losetup", "umount", "partprobe"):
+        t = bindir / tool
+        t.write_text("#!/bin/sh\ntouch \"$0.called\"\nexit 0\n")
+        t.chmod(0o755)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "TMPDIR": str(tmp_path)}
+    res = subprocess.run([shutil.which("bash"), "-c", script.replace("count=1024", "count=1")],
+                         env=env, capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "OpenCore ISO not found" in res.stdout
+    assert not dest.exists()
+    assert list(bindir.glob("*.called")) == []
